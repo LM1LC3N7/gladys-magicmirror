@@ -18,7 +18,7 @@ up to date at the end of every milestone.
   - older versions of MMM-Remote-Control (only 6.3.0 was read);
   - which address the mirror sees from the container of Gladys: by the source
     of the core, `172.30.0.0/24` (network `gladys-integrations`) on the same
-    machine and the address of the Gladys machine elsewhere; not observed.
+    machine and the address of the Gladys machine elsewhere; confirmed in review r2 (core code, Docker network of a real install).
 - [ ] **Milestone 3 — first release**: Release workflow, topic, store validator.
 
 ## Decisions

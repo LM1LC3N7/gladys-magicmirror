@@ -77,13 +77,15 @@ A module alone of its name is known by this name. The mirror gives its modules n
 told apart only by their title (`header`), their position and their configuration. When they differ, you can change
 their order in `config.js`, add or remove some: each switch stays with its module.
 
-When the integration can no longer tell which is which (for example one module removed and another of the same name
-added at the same time), it refuses the command instead of acting on the wrong one. Then scan in **Discovery**, update
+When the integration can no longer tell which is which (for example one module removed and another of the same name,
+with a different title and configuration, added at the same time), it refuses the command instead of acting on the wrong one. Then scan in **Discovery**, update
 the device and use the new switch in your scenes. The old one stays in Gladys and commands nothing.
 
 Limits: two modules alike in everything (title, position and configuration) are told apart only by their order, and
 if you swap the content of two modules, each switch follows the content. Give each a different `header`: it is the
-safest, and their name in Gladys shows it.
+safest, and their name in Gladys shows it. A module added with the same title and configuration as the one removed is
+taken for the old one, moved. A duplicate without a title that changes its own configuration can have its commands
+refused until the next scan.
 
 ## In a scene
 

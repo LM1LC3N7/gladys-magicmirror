@@ -78,13 +78,15 @@ Un module seul de son nom est reconnu par ce nom. Le miroir ne donne pas d'ident
 `clock` se distinguent seulement par leur titre (`header`), leur position et leur configuration. S'ils diffèrent, vous pouvez
 changer leur ordre dans `config.js`, en ajouter ou en retirer : chaque interrupteur reste avec son module.
 
-Si l'intégration ne peut plus dire lequel est lequel (par exemple un module retiré et un autre du même nom ajouté en
-même temps), elle refuse la commande au lieu d'agir sur le mauvais. Lancez alors un scan dans **Découverte**, mettez
+Si l'intégration ne peut plus dire lequel est lequel (par exemple un module retiré et un autre du même nom, de
+titre et de configuration différents, ajouté en même temps), elle refuse la commande au lieu d'agir sur le mauvais. Lancez alors un scan dans **Découverte**, mettez
 l'appareil à jour et utilisez le nouvel interrupteur dans vos scènes. L'ancien reste dans Gladys sans rien commander.
 
 Limites : deux modules identiques en tout (titre, position et configuration) ne se distinguent que par leur ordre, et
 si vous échangez le contenu de deux modules, chaque interrupteur suit le contenu. Donnez un `header` différent à
-chacun : c'est le plus sûr, et leur nom dans Gladys le reprend.
+chacun : c'est le plus sûr, et leur nom dans Gladys le reprend. Un module ajouté avec le même titre et la même
+configuration que celui retiré est pris pour l'ancien, déplacé. Un module en double et sans titre qui change lui-même
+sa configuration peut voir ses commandes refusées jusqu'au prochain scan.
 
 ## Dans une scène
 
