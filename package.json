@@ -1,6 +1,6 @@
 {
   "name": "gladys-magicmirror",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Unofficial Gladys Assistant external integration for MagicMirror²: screen, brightness, module visibility and messages through MMM-Remote-Control. Not affiliated with MagicMirror².",
   "type": "module",

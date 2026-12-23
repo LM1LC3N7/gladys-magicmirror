@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
 ### Added
 
 - One device for a MagicMirror² with the third-party module MMM-Remote-Control:
@@ -19,4 +21,5 @@ the notes of the version's GitHub Release.
 - Scene action "Show a message on the MagicMirror²" (title, message, duration).
 - "Test the connection" button; documentation in English and French.
 
-[Unreleased]: https://github.com/LM1LC3N7/gladys-magicmirror/commits/main
+[Unreleased]: https://github.com/LM1LC3N7/gladys-magicmirror/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/LM1LC3N7/gladys-magicmirror/releases/tag/v0.1.1
