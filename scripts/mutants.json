@@ -1,0 +1,146 @@
+[
+  {
+    "name": "route: no whitelist",
+    "file": "src/mirror.js",
+    "from": "  if (!ALLOWED.some((pattern) => pattern.test(`${method} ${path}`))) {",
+    "to": "  if (false) {"
+  },
+  {
+    "name": "route: a stale answer is taken for the page",
+    "file": "src/mirror.js",
+    "from": "if (late) throw",
+    "to": "if (false) throw"
+  },
+  {
+    "name": "key: 401 without a key is a refusal",
+    "file": "src/mirror.js",
+    "from": "keySent ? 'key_refused' : 'key_needed'",
+    "to": "'key_refused'"
+  },
+  {
+    "name": "key: a 403 is a refusal",
+    "file": "src/mirror.js",
+    "from": "    throw new MirrorError('http', refused);\n  }\n  if (status === 404)",
+    "to": "    throw new MirrorError('key_refused', refused);\n  }\n  if (status === 404)"
+  },
+  {
+    "name": "message: rendered as HTML",
+    "file": "src/mirror.js",
+    "from": "        messageType: 'text',\n",
+    "to": ""
+  },
+  {
+    "name": "refused key: still sent by commands",
+    "file": "src/app.js",
+    "from": "return this.refused ? notSent('key_refused') : undefined;",
+    "to": "return undefined;"
+  },
+  {
+    "name": "refused key: read again by itself",
+    "file": "src/app.js",
+    "from": "if (this.closed || !this.client || this.refused || this.reading) return;",
+    "to": "if (this.closed || !this.client || this.reading) return;"
+  },
+  {
+    "name": "refused key: sent again after a restart",
+    "file": "src/app.js",
+    "from": "    if (this.refused) this.last = { ok: false, kind: 'key_refused' };\n    else this.read();",
+    "to": "    this.read();"
+  },
+  {
+    "name": "refused key: a new one is not tried",
+    "file": "src/app.js",
+    "from": "} else if (this.refused && subject !== this.refusedSubject) {",
+    "to": "} else if (false) {"
+  },
+  {
+    "name": "refused key: not kept",
+    "file": "src/app.js",
+    "from": "      this.followUps = [];\n      this.saveState();",
+    "to": "      this.followUps = [];"
+  },
+  {
+    "name": "refused key: another failure lifts it",
+    "file": "src/app.js",
+    "from": "if (this.refused && kind !== 'key_refused') return;",
+    "to": ""
+  },
+  {
+    "name": "refused key: one mark is enough",
+    "file": "src/refusal.js",
+    "from": "markOf(mark.salt, 'a', secret) === mark.a &&\n    markOf(mark.salt, 'b', secret) === mark.b",
+    "to": "markOf(mark.salt, 'a', secret) === mark.a"
+  },
+  {
+    "name": "values: old ones kept when the mirror fails",
+    "file": "src/app.js",
+    "from": "if (key !== FEATURES.SCREEN || kind !== 'page_closed') this.values.delete(key);",
+    "to": ""
+  },
+  {
+    "name": "values: a reading older than a command is applied",
+    "file": "src/app.js",
+    "from": "if (epoch === this.epoch) this.applyModules(modules);\n    else",
+    "to": "if (true) this.applyModules(modules);\n    else"
+  },
+  {
+    "name": "command: page not checked",
+    "file": "src/app.js",
+    "from": "    if (command.page) {",
+    "to": "    if (false) {"
+  },
+  {
+    "name": "command: success without reading back",
+    "file": "src/app.js",
+    "from": "    await this.verify(command, key, target, context, left);",
+    "to": "    this.confirm(key, target);"
+  },
+  {
+    "name": "command: sent with no time left",
+    "file": "src/app.js",
+    "from": "if (budget < COMMAND_MIN_SEND) throw notSent('timeout');",
+    "to": ""
+  },
+  {
+    "name": "command: an uncertain value stays",
+    "file": "src/app.js",
+    "from": "if (failure.outcome === 'unconfirmed') this.values.delete(key);",
+    "to": ""
+  },
+  {
+    "name": "queue: not dropped with another mirror",
+    "file": "src/app.js",
+    "from": "    this.dropQueue('config_changed');\n",
+    "to": ""
+  },
+  {
+    "name": "queue: not bounded",
+    "file": "src/app.js",
+    "from": "if (this.queue.length >= COMMAND_QUEUE) return Promise.reject(notSent('busy'));",
+    "to": ""
+  },
+  {
+    "name": "message: sent without the alert module",
+    "file": "src/app.js",
+    "from": "if (!modules.some((m) => m.name === 'alert')) throw notSent('no_alert');",
+    "to": ""
+  },
+  {
+    "name": "state file: unreadable then overwritten",
+    "file": "src/app.js",
+    "from": "    if (!this.storeOk) return;\n",
+    "to": ""
+  },
+  {
+    "name": "stop: the reading timer stays",
+    "file": "src/app.js",
+    "from": "for (const name of ['readTimer', 'configTimer', 'storeTimer', 'flushTimer'])",
+    "to": "for (const name of ['configTimer', 'storeTimer', 'flushTimer'])"
+  },
+  {
+    "name": "device: a created feature is lost",
+    "file": "src/model.js",
+    "from": "if (f && typeof f.external_id === 'string' && !known.has(f.external_id)) {",
+    "to": "if (false) {"
+  }
+]

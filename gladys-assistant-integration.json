@@ -1,177 +1,144 @@
 {
   "manifest_version": 1,
   "type": "device",
-  "name": "Demo Devices Template",
+  "name": "MagicMirror²",
   "description": {
-    "en": "Starter template showing sensors, a switch, a dimmable light and a smart plug.",
-    "fr": "Template de démarrage : capteurs, interrupteur, lampe variable et prise connectée."
+    "en": "Unofficial: MagicMirror² screen, brightness, modules and messages (via MMM-Remote-Control).",
+    "fr": "Non officiel : écran, luminosité, modules et messages MagicMirror² (MMM-Remote-Control)."
   },
-  "version": "1.0.0",
-  "docker_image": "ghcr.io/gladysassistant/integration-template-js:1.0.0",
+  "version": "0.1.0",
+  "docker_image": "ghcr.io/lm1lc3n7/gladys-magicmirror:0.1.0",
   "gladys_version": ">=5.1.0",
-  "cover_image": "https://raw.githubusercontent.com/GladysAssistant/integration-template-js/master/cover.png",
-  "categories": ["lighting", "security", "environment"],
-  "transports": ["local", "cloud"],
+  "cover_image": "https://raw.githubusercontent.com/LM1LC3N7/gladys-magicmirror/main/cover.png",
+  "categories": ["multimedia"],
+  "transports": ["local"],
   "config_schema": [
     {
       "key": "intro",
       "type": "section",
-      "label": { "en": "Getting started", "fr": "Pour commencer" },
+      "label": { "en": "Before you start", "fr": "Avant de commencer" },
       "description": {
-        "en": "The demo weather station reads real data from the free Open-Meteo API: pick the coordinates to observe. No account, no API key.",
-        "fr": "La station météo de démonstration lit de vraies données via l'API gratuite Open-Meteo : choisissez les coordonnées à observer. Pas de compte, pas de clé d'API."
+        "en": "Unofficial connector, not affiliated with MagicMirror². The third-party module MMM-Remote-Control must be installed on the mirror: MagicMirror² alone cannot be controlled. In the config.js of the mirror, \"address\" must let the network in (for example \"0.0.0.0\") and \"ipWhitelist\" must hold the address of Gladys. Then type the address below, check with \"Test the connection\", and add the mirror from the Discovery tab.",
+        "fr": "Connecteur non officiel, sans lien avec MagicMirror². Le module tiers MMM-Remote-Control doit être installé sur le miroir : MagicMirror² seul ne se pilote pas. Dans le config.js du miroir, « address » doit laisser entrer le réseau (par exemple « 0.0.0.0 ») et « ipWhitelist » doit contenir l'adresse de Gladys. Saisissez ensuite l'adresse ci-dessous, vérifiez avec « Tester la connexion », puis ajoutez le miroir depuis l'onglet Découverte."
       },
       "links": [
         {
-          "url": "https://open-meteo.com/en/docs",
-          "label": { "en": "Open-Meteo documentation", "fr": "Documentation Open-Meteo" }
+          "url": "https://github.com/Jopyth/MMM-Remote-Control",
+          "label": { "en": "MMM-Remote-Control", "fr": "MMM-Remote-Control (anglais)" }
+        },
+        {
+          "url": "https://github.com/LM1LC3N7/gladys-magicmirror/blob/main/docs/en.md",
+          "label": { "en": "Guide (English)", "fr": "Guide (anglais)" }
+        },
+        {
+          "url": "https://github.com/LM1LC3N7/gladys-magicmirror/blob/main/docs/fr.md",
+          "label": { "en": "Guide (French)", "fr": "Guide (français)" }
         }
       ]
     },
     {
-      "key": "latitude",
-      "type": "number",
-      "label": { "en": "Latitude", "fr": "Latitude" },
+      "key": "address",
+      "type": "string",
+      "label": { "en": "Address of the mirror", "fr": "Adresse du miroir" },
       "description": {
-        "en": "Latitude used for the demo weather sensor.",
-        "fr": "Latitude utilisée par le capteur météo de démonstration."
+        "en": "Its IP address, with the port when it is not 8080. Start with https:// if the mirror uses it (its certificate must be valid).",
+        "fr": "Son adresse IP, avec le port s'il n'est pas 8080. Commencez par https:// si le miroir l'utilise (son certificat doit être valable)."
       },
-      "placeholder": { "en": "e.g. 48.8566", "fr": "ex. 48.8566" },
-      "required": true,
-      "default": 48.8566,
-      "min": -90,
-      "max": 90
+      "placeholder": { "en": "e.g. 192.168.1.50:8080", "fr": "ex. 192.168.1.50:8080" },
+      "required": true
     },
     {
-      "key": "longitude",
-      "type": "number",
-      "label": { "en": "Longitude", "fr": "Longitude" },
+      "key": "api_key",
+      "type": "secret",
+      "label": { "en": "API key (optional)", "fr": "Clé d'API (facultative)" },
       "description": {
-        "en": "Longitude used for the demo weather sensor.",
-        "fr": "Longitude utilisée par le capteur météo de démonstration."
+        "en": "The \"apiKey\" of MMM-Remote-Control in the config.js of the mirror; empty if it has none. Kept by Gladys in its database, never shown again, sent only to the mirror.",
+        "fr": "La valeur « apiKey » de MMM-Remote-Control dans le config.js du miroir ; vide s'il n'en a pas. Gardée par Gladys dans sa base, jamais réaffichée, envoyée seulement au miroir."
       },
-      "placeholder": { "en": "e.g. 2.3522", "fr": "ex. 2.3522" },
-      "required": true,
-      "default": 2.3522,
-      "min": -180,
-      "max": 180
+      "required": false
     },
     {
-      "key": "unit",
+      "key": "refresh_interval",
       "type": "select",
-      "label": { "en": "Temperature unit", "fr": "Unité de température" },
+      "label": { "en": "Refresh interval", "fr": "Intervalle de lecture" },
+      "description": {
+        "en": "How often the mirror is read. After a command it is read at once.",
+        "fr": "Fréquence de lecture du miroir. Après une commande, il est relu aussitôt."
+      },
       "required": false,
-      "default": "celsius",
+      "default": "60",
       "options": [
-        { "value": "celsius", "label": { "en": "Celsius", "fr": "Celsius" } },
-        { "value": "fahrenheit", "label": { "en": "Fahrenheit", "fr": "Fahrenheit" } }
+        { "value": "30", "label": { "en": "30 seconds", "fr": "30 secondes" } },
+        { "value": "60", "label": { "en": "1 minute", "fr": "1 minute" } },
+        { "value": "300", "label": { "en": "5 minutes", "fr": "5 minutes" } },
+        { "value": "900", "label": { "en": "15 minutes", "fr": "15 minutes" } },
+        { "value": "3600", "label": { "en": "1 hour", "fr": "1 heure" } }
       ]
     },
     {
-      "key": "poll_frequency",
-      "type": "number",
-      "label": { "en": "Refresh interval (s)", "fr": "Intervalle de rafraîchissement (s)" },
+      "key": "language",
+      "type": "select",
+      "label": { "en": "Language of the names", "fr": "Langue des noms" },
       "description": {
-        "en": "How often sensors are polled, in seconds (one minute minimum).",
-        "fr": "Fréquence d'interrogation des capteurs, en secondes (une minute minimum)."
+        "en": "For the names of the features and the text of the mirror state.",
+        "fr": "Pour les noms des fonctionnalités et le texte de l'état du miroir."
       },
       "required": false,
-      "default": 300,
-      "min": 60,
-      "max": 3600
+      "default": "fr",
+      "options": [
+        { "value": "fr", "label": { "en": "French", "fr": "Français" } },
+        { "value": "en", "label": { "en": "English", "fr": "Anglais" } }
+      ]
     }
   ],
   "actions": [
     {
-      "key": "test_weather",
-      "label": { "en": "Test the weather provider", "fr": "Tester le fournisseur météo" },
-      "timeout_seconds": 30
-    },
-    {
-      "key": "identify",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ]
-    }
-  ],
-  "scene_triggers": [
-    {
-      "key": "motion_detected",
-      "label": { "en": "Motion detected", "fr": "Mouvement détecté" },
+      "key": "test_connection",
+      "timeout_seconds": 45,
+      "label": { "en": "Test the connection", "fr": "Tester la connexion" },
       "description": {
-        "en": "A demo motion sensor saw a person or an animal move.",
-        "fr": "Un détecteur de démonstration a vu bouger une personne ou un animal."
-      },
-      "fields": [
-        {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Sensor", "fr": "Détecteur" }
-        },
-        {
-          "key": "target",
-          "type": "multi_select",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" },
-          "options": [
-            { "value": "person", "label": { "en": "Person", "fr": "Personne" } },
-            { "value": "animal", "label": { "en": "Animal", "fr": "Animal" } }
-          ]
-        }
-      ],
-      "variables": [
-        {
-          "key": "target",
-          "type": "string",
-          "label": { "en": "What moved", "fr": "Ce qui a bougé" }
-        }
-      ]
+        "en": "Reads the mirror now with the configuration saved, and says what it answered. Also tries a key refused before.",
+        "fr": "Lit le miroir maintenant avec la configuration enregistrée, et dit ce qu'il a répondu. Essaie aussi une clé refusée auparavant."
+      }
     }
   ],
   "scene_actions": [
     {
-      "key": "identify_device",
-      "label": { "en": "Identify a device", "fr": "Identifier un appareil" },
-      "description": {
-        "en": "Make a device signal itself (the demo light blinks).",
-        "fr": "Fait se signaler un appareil (la lampe de démonstration clignote)."
+      "key": "show_message",
+      "label": {
+        "en": "Show a message on the MagicMirror²",
+        "fr": "Afficher un message sur le MagicMirror²"
       },
-      "timeout_seconds": 15,
+      "description": {
+        "en": "Shows a message on the mirror through its \"alert\" module (title at most 100 characters, text at most 500, cut beyond). Not visible while the screen is off. Scene variables ({{...}}) are resolved first.",
+        "fr": "Affiche un message sur le miroir par son module « alert » (titre de 100 caractères au plus, texte de 500 au plus, coupés au-delà). Invisible quand l'écran est éteint. Les variables de scène ({{...}}) sont résolues d'abord."
+      },
+      "timeout_seconds": 30,
       "fields": [
         {
-          "key": "device",
-          "type": "select",
-          "source": "devices",
-          "label": { "en": "Device", "fr": "Appareil" },
-          "required": true
-        }
-      ],
-      "outputs": [
+          "key": "title",
+          "type": "string",
+          "required": false,
+          "label": { "en": "Title (optional)", "fr": "Titre (facultatif)" },
+          "placeholder": { "en": "Doorbell", "fr": "Sonnette" }
+        },
         {
-          "key": "signalled",
-          "type": "boolean",
-          "label": { "en": "Device signalled", "fr": "Appareil signalé" }
+          "key": "message",
+          "type": "string",
+          "required": true,
+          "label": { "en": "Message", "fr": "Message" },
+          "placeholder": { "en": "Someone is at the door", "fr": "Quelqu'un est à la porte" }
+        },
+        {
+          "key": "duration",
+          "type": "number",
+          "required": false,
+          "default": 10,
+          "min": 1,
+          "max": 300,
+          "label": { "en": "Duration (seconds)", "fr": "Durée (secondes)" }
         }
       ]
-    }
-  ],
-  "widgets": [
-    {
-      "key": "demo_status",
-      "label": { "en": "Demo status", "fr": "État de la démo" },
-      "description": {
-        "en": "Live temperature and plug power, plug connection and observed location.",
-        "fr": "Température et puissance en direct, connexion de la prise, position observée."
-      },
-      "icon": "activity",
-      "action_timeout_seconds": 15
     }
   ]
 }
