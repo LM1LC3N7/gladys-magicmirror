@@ -80,25 +80,25 @@
   {
     "name": "values: a reading older than a command is applied",
     "file": "src/app.js",
-    "from": "if (epoch === this.epoch) this.applyModules(modules);\n    else",
-    "to": "if (true) this.applyModules(modules);\n    else"
+    "from": "if (epoch === this.epoch) this.applyModules(",
+    "to": "if (true) this.applyModules("
   },
   {
     "name": "command: page not checked",
     "file": "src/app.js",
-    "from": "    if (command.page) {",
-    "to": "    if (false) {"
+    "from": "throw notSent(kindOf(err), err?.status);\n    }\n    if (!this",
+    "to": "return this.modules;\n    }\n    if (!this"
   },
   {
     "name": "command: success without reading back",
     "file": "src/app.js",
-    "from": "    await this.verify(command, key, target, context, left);",
+    "from": "    await this.verify(command, read, context);",
     "to": "    this.confirm(key, target);"
   },
   {
     "name": "command: sent with no time left",
     "file": "src/app.js",
-    "from": "if (budget < COMMAND_MIN_SEND) throw notSent('timeout');",
+    "from": "if (timeout < COMMAND_MIN_SEND) throw notSent('timeout');",
     "to": ""
   },
   {
@@ -110,13 +110,13 @@
   {
     "name": "queue: not dropped with another mirror",
     "file": "src/app.js",
-    "from": "    this.dropQueue('config_changed');\n",
+    "from": "    this.dropWaiting('config_changed');\n",
     "to": ""
   },
   {
     "name": "queue: not bounded",
     "file": "src/app.js",
-    "from": "if (this.queue.length >= COMMAND_QUEUE) return Promise.reject(notSent('busy'));",
+    "from": "if (queue.length >= COMMAND_QUEUE) return Promise.reject(notSent('busy'));",
     "to": ""
   },
   {
@@ -128,8 +128,8 @@
   {
     "name": "state file: unreadable then overwritten",
     "file": "src/app.js",
-    "from": "    if (!this.storeOk) return;\n",
-    "to": ""
+    "from": "    this.storeOk = loaded.ok;\n    if (!loaded.ok) {",
+    "to": "    this.storeOk = true;\n    this.identity = new Identity();\n    if (!loaded.ok) {"
   },
   {
     "name": "stop: the reading timer stays",
@@ -142,5 +142,179 @@
     "file": "src/model.js",
     "from": "if (f && typeof f.external_id === 'string' && !known.has(f.external_id)) {",
     "to": "if (false) {"
+  },
+  {
+    "name": "screen: success without reading back",
+    "file": "src/app.js",
+    "from": "    await this.verify(command, (timeout) => client.screen({ timeout, signal }), context);",
+    "to": "    this.confirm(command.key, target);"
+  },
+  {
+    "name": "scene: one check per command",
+    "file": "src/app.js",
+    "from": "for (const command of this.checkable(inFlight)) {",
+    "to": "for (const command of this.checkable(inFlight).slice(0, 1)) {"
+  },
+  {
+    "name": "scene: one reading per command",
+    "file": "src/app.js",
+    "from": "    batch.reread = reread;\n",
+    "to": ""
+  },
+  {
+    "name": "scene: the reading does not wait for the sendings",
+    "file": "src/app.js",
+    "from": "      await Promise.race([Promise.all(batch.sends), this.pause(REREAD_GAP)]);\n",
+    "to": "      await undefined;\n"
+  },
+  {
+    "name": "scene: a slow sending holds the others",
+    "file": "src/app.js",
+    "from": "await Promise.race([Promise.all(batch.sends), this.pause(REREAD_GAP)]);",
+    "to": "await Promise.all(batch.sends);"
+  },
+  {
+    "name": "scene: an older command is sent too",
+    "file": "src/app.js",
+    "from": "before?.reject(notSent('superseded'));",
+    "to": ""
+  },
+  {
+    "name": "scene: the same command counted as replaced",
+    "file": "src/app.js",
+    "from": "if (before?.target === target) return before.answer;",
+    "to": ""
+  },
+  {
+    "name": "scene: the commands of the page not bounded",
+    "file": "src/app.js",
+    "from": "if (this.pageCommands >= PAGE_COMMANDS) return Promise.reject(notSent('busy'));",
+    "to": ""
+  },
+  {
+    "name": "scene: no room again",
+    "file": "src/app.js",
+    "from": "      this.pageCommands -= 1;\n",
+    "to": ""
+  },
+  {
+    "name": "scene: a command served by a check older than the previous one",
+    "file": "src/app.js",
+    "from": "for (const command of this.checkable(inFlight)) {",
+    "to": "for (const command of this.waiting.values()) {"
+  },
+  {
+    "name": "command: another mirror said as a stop",
+    "file": "src/app.js",
+    "from": "if (signal.aborted && !this.closed) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "modules: commanded without /data",
+    "file": "src/app.js",
+    "from": "if (key.startsWith(MODULE_PREFIX) && !this.identity) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "modules: /data readable again, not read",
+    "file": "src/app.js",
+    "from": "      this.saveState();\n      this.followUp([0]);",
+    "to": "      this.saveState();"
+  },
+  {
+    "name": "modules: numbers not saved",
+    "file": "src/app.js",
+    "from": "if (changed) this.saveState();",
+    "to": ""
+  },
+  {
+    "name": "modules: keys of Gladys given again",
+    "file": "src/app.js",
+    "from": "assign(modules, { scan, usedKeys })",
+    "to": "assign(modules, { scan })"
+  },
+  {
+    "name": "modules: a scan changes nothing",
+    "file": "src/app.js",
+    "from": "this.identify(this.modules, true)",
+    "to": "this.identify(this.modules)"
+  },
+  {
+    "name": "status: slow page not said",
+    "file": "src/app.js",
+    "from": "this.slow = this.monotonic() - started > SLOW_PAGE;",
+    "to": ""
+  },
+  {
+    "name": "status: doubt not said",
+    "file": "src/app.js",
+    "from": "doubt: Boolean(this.identity) && shown.some((m) => !m.key),",
+    "to": "doubt: false,"
+  },
+  {
+    "name": "identity: by order",
+    "file": "src/identity.js",
+    "from": ": match(known.list, group);",
+    "to": ": new Map(known.list.slice(0, group.length).map((e, i) => [e, group[i]]));"
+  },
+  {
+    "name": "identity: alone not enough",
+    "file": "src/identity.js",
+    "from": "const alone = known.next === 2 &&",
+    "to": "const alone = false &&"
+  },
+  {
+    "name": "identity: alone after duplicates",
+    "file": "src/identity.js",
+    "from": "known.next === 2 && known.list.length === 1 &&",
+    "to": "known.list.length === 1 &&"
+  },
+  {
+    "name": "identity: fewer twins, a guess",
+    "file": "src/identity.js",
+    "from": "if (twins.length === same.length) found",
+    "to": "if (same[twins.indexOf(entry)]) found"
+  },
+  {
+    "name": "identity: the position raises no doubt",
+    "file": "src/identity.js",
+    "from": "alike(e, m) || e.marks.position === m.marks.position;",
+    "to": "alike(e, m);"
+  },
+  {
+    "name": "identity: new numbers without a scan",
+    "file": "src/identity.js",
+    "from": "if (!scan) return;",
+    "to": ""
+  },
+  {
+    "name": "identity: a number given again",
+    "file": "src/identity.js",
+    "from": "      known.list = known.list.filter((e) => found.has(e));\n",
+    "to": "      known.list = known.list.filter((e) => found.has(e));\n      known.next = Math.max(0, ...known.list.map((e) => e.n)) + 1;\n"
+  },
+  {
+    "name": "identity: the header kept",
+    "file": "src/identity.js",
+    "from": "this.mark('header', `${name}\\n${header}`)",
+    "to": "header"
+  },
+  {
+    "name": "route: a dot segment accepted",
+    "file": "src/mirror.js",
+    "from": "  if (hasDotSegment(path)) throw new MirrorError('route', { notSent: true });\n",
+    "to": ""
+  },
+  {
+    "name": "modules: a dot segment listed",
+    "file": "src/mirror.js",
+    "from": "    if (hasDotSegment(m.identifier)) continue;\n",
+    "to": ""
+  },
+  {
+    "name": "route: decoded once",
+    "file": "src/mirror.js",
+    "from": "    decoded = next;\n",
+    "to": "    decoded = next;\n    return decoded.split(/[/\\\\]/).some((part) => part === '.' || part === '..');\n"
   }
 ]

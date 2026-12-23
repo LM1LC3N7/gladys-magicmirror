@@ -1,7 +1,8 @@
 // -----------------------------------------------------------------------------
 // The state kept in /data (the only writable place of the container): the two
-// 8-bit marks of a refused key (src/refusal.js), nothing else. Never the key,
-// the address nor what the mirror shows. A small JSON file, written through a
+// 8-bit marks of a refused key (src/refusal.js), the names of the modules with
+// the numbers of their switches and three 16-bit marks each (src/identity.js).
+// Never the key, the address, a header nor a configuration. A small JSON file, written through a
 // temporary file and a rename, one save after the other. A file that exists
 // but cannot be read is NOT an empty state: `load()` says so (`ok: false`),
 // and the app then never writes over it, and tries to read it again later.

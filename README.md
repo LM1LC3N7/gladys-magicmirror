@@ -21,7 +21,10 @@ a MagicMirror² 2.38.0 with MMM-Remote-Control 6.3.0 running on a PC, its page i
 - Local HTTP(S) requests to the API of MMM-Remote-Control, every minute by default. The key, when there is one,
   leaves only in the `Authorization` header, to the address typed; no redirect is followed.
 - A command checks first that the page of the mirror is alive, is sent once, and what is shown afterwards is what
-  the mirror gives when read again. Nothing uncertain is sent again.
+  the mirror gives when read again. Nothing uncertain is sent again. The commands of a scene share the check and the
+  reading, each with its own result.
+- Modules of the same name are told apart by their title, position and configuration; in doubt, the command is
+  refused.
 - Nine routes are used, listed in `src/mirror.js`. Restart, shutdown, updates, installation, commands and
   configuration are not among them, and any other path is refused before the network.
 

@@ -18,7 +18,16 @@ MagicMirror² seul ne se pilote pas.
    ipWhitelist: ["127.0.0.1", "::ffff:127.0.0.1", "::1", "192.168.1.10"],
    ```
 
-   Remplacez `192.168.1.10` par l'adresse IP de la machine qui fait tourner Gladys.
+   Remplacez `192.168.1.10` par ce que le miroir voit de Gladys :
+
+   - **Gladys sur une autre machine que le miroir** : l'adresse IP de cette machine sur votre réseau.
+   - **Gladys sur la même machine que le miroir** : `172.30.0.0/24`, le réseau Docker des intégrations de Gladys.
+     L'adresse exacte de l'intégration dans ce réseau peut changer, d'où la plage. Pour vérifier la vôtre :
+     `docker network inspect gladys-integrations`, ligne `Subnet`.
+
+   En cas de doute, cliquez sur **Tester la connexion** puis lisez le journal de MagicMirror² (le terminal où il
+   tourne, ou `pm2 logs`) : il écrit l'adresse refusée, `IP … is not allowed to access the mirror`. N'autorisez que
+   cette adresse ou cette plage : une liste vide laisserait entrer tout le monde.
 
 3. Dans les `modules` du même fichier, déclarez MMM-Remote-Control, et `alert` si vous voulez des messages :
 
@@ -46,16 +55,14 @@ MagicMirror² seul ne se pilote pas.
 
 ## L'appareil
 
-- **État du miroir** (texte) : connecté, page non ouverte, accès refusé, MMM-Remote-Control absent, injoignable ou
+- **État du miroir** (texte) : connecté, page sans réponse, accès refusé, MMM-Remote-Control absent, injoignable ou
   erreur.
 - **Écran** : allume et éteint l'écran avec la commande de MMM-Remote-Control. Elle dépend du système du miroir
   (voir `customCommand` dans son guide). Si son état ne peut pas être lu, le reste continue de fonctionner.
 - **Luminosité (%)** : celle de MMM-Remote-Control, un voile sombre sur la page. Le rétroéclairage ne change pas.
 - **Présence** : dit au miroir si quelqu'un est là ; les modules qui la gèrent réagissent. Elle n'a pas de valeur
   tant que rien ne l'a réglée une première fois.
-- **Module …** : affiche ou masque un module. Seuls les modules placés sur le miroir sont proposés, 50 au plus. Deux
-  modules du même nom se distinguent par leur ordre dans `config.js` : si vous les échangez, les interrupteurs
-  s'échangent aussi.
+- **Module …** : affiche ou masque un module. Seuls les modules placés sur le miroir sont proposés, 50 au plus.
 
 Après avoir ajouté des modules au miroir, relancez un scan dans l'onglet Découverte et mettez l'appareil à jour. Un
 module retiré du miroir garde son interrupteur dans Gladys, sans nouvelle valeur.
@@ -65,24 +72,47 @@ est en échec. Entre deux lectures, un changement fait sur le miroir lui-même n
 pas, l'appareil est marqué injoignable et ses anciennes valeurs ne sont pas republiées comme actuelles ; Gladys
 continue d'afficher les dernières, avec leur date.
 
+### Plusieurs modules du même nom
+
+Un module seul de son nom est reconnu par ce nom. Le miroir ne donne pas d'identifiant durable à ses modules : deux
+`clock` se distinguent seulement par leur titre (`header`), leur position et leur configuration. S'ils diffèrent, vous pouvez
+changer leur ordre dans `config.js`, en ajouter ou en retirer : chaque interrupteur reste avec son module.
+
+Si l'intégration ne peut plus dire lequel est lequel (par exemple un module retiré et un autre du même nom ajouté en
+même temps), elle refuse la commande au lieu d'agir sur le mauvais. Lancez alors un scan dans **Découverte**, mettez
+l'appareil à jour et utilisez le nouvel interrupteur dans vos scènes. L'ancien reste dans Gladys sans rien commander.
+
+Limites : deux modules identiques en tout (titre, position et configuration) ne se distinguent que par leur ordre, et
+si vous échangez le contenu de deux modules, chaque interrupteur suit le contenu. Donnez un `header` différent à
+chacun : c'est le plus sûr, et leur nom dans Gladys le reprend.
+
 ## Dans une scène
 
-- Les interrupteurs et la luminosité s'utilisent comme ceux de n'importe quel appareil.
+- Les interrupteurs et la luminosité s'utilisent comme ceux de n'importe quel appareil. Une scène peut commander tous
+  les modules à la fois : les commandes partent ensemble, et chacune donne son propre résultat.
+- Gladys attend une réponse environ 5 secondes. Si la page du miroir met plus d'une seconde environ à répondre, les
+  commandes des modules, de la luminosité et de la présence peuvent échouer ; au-delà de 2 secondes, elles ne partent
+  pas. L'état de l'intégration et **Tester la connexion** le signalent.
 - Action **Afficher un message sur le MagicMirror²** : titre (facultatif, 100 caractères au plus), message (500
   caractères au plus) et durée (de 1 à 300 secondes, 10 par défaut). Un texte plus long est coupé et finit par
   « … ». Il est affiché en texte simple par le module `alert` de MagicMirror². L'action réussit quand le miroir a
-  accepté le message : elle ne sait pas si quelqu'un l'a vu, et rien n'est visible quand l'écran est éteint.
+  accepté le message : elle ne sait pas si quelqu'un l'a vu, et rien n'est visible quand l'écran est éteint. Si la
+  page du miroir se ferme juste entre la vérification et l'envoi, le miroir accepte le message mais n'affiche rien.
 
 ## Ce que veulent dire les erreurs
 
-- **Rien envoyé : …** : la commande n'est pas partie (configuration, file d'attente, page non ouverte, module
-  retiré…).
+- **Rien envoyé : …** : la commande n'est pas partie (configuration, file d'attente, page sans réponse, module
+  retiré, remplacée par une commande plus récente…).
 - **Envoyé, sans confirmation : …** : elle est partie, mais la réponse s'est perdue ou est arrivée trop tard.
   L'intégration ne la renvoie pas ; elle relit le miroir quelques secondes plus tard.
 - **Le miroir a accepté la commande, mais son état relu n'a pas changé** : un autre module le maintient peut-être
   ainsi.
-- **La page du miroir n'est pas ouverte** : MagicMirror² tourne, mais sa page (le navigateur du miroir) ne répond pas.
-- **Le miroir refuse l'adresse de Gladys** : complétez `ipWhitelist`.
+- **La page du miroir ne répond pas** : MagicMirror² tourne, mais sa page (le navigateur du miroir) est fermée, ou
+  trop lente (3 secondes ou plus).
+- **Le miroir refuse l'adresse de Gladys** : ajoutez à `ipWhitelist` l'adresse que donne le journal de MagicMirror²
+  (`IP … is not allowed to access the mirror`), ou `172.30.0.0/24` si Gladys est sur la même machine, puis redémarrez
+  MagicMirror². Voir « Préparer le miroir ».
+- **Des modules de même nom ont changé** : voir « Plusieurs modules du même nom ».
 - **MMM-Remote-Control a refusé la clé d'API** : l'intégration cesse d'interroger le miroir avec cette clé, même
   après un redémarrage. Saisissez une autre clé ou une autre adresse, ou cliquez sur **Tester la connexion**, qui
   essaie de nouveau la même clé.
@@ -91,10 +121,15 @@ continue d'afficher les dernières, avec leur date.
 
 MMM-Remote-Control répond avec toute la configuration de chaque module, qui peut contenir les clés et mots de passe
 de ces modules. L'intégration ne garde que le nom, le titre, la position et la visibilité de chaque module, en
-mémoire, et abandonne le reste aussitôt. Rien ne part sur internet.
+mémoire, et abandonne le reste après en avoir calculé une marque de 16 bits. Rien ne part sur internet.
 
-Le seul fichier écrit (`/data`) contient deux marques de 8 bits d'une clé refusée avec leur sel aléatoire, jamais la
-clé. Après un redémarrage, une nouvelle clé est prise pour la clé refusée une fois sur 65 536 (le bouton de test
+Le seul fichier écrit (`/data`) contient :
+
+- le nom des modules, les numéros de leurs interrupteurs et trois marques de 16 bits par module (titre, position,
+  configuration) avec un sel aléatoire, pour distinguer ceux du même nom ; jamais le titre ni la configuration ;
+- deux marques de 8 bits d'une clé refusée avec leur sel aléatoire, jamais la clé.
+
+Après un redémarrage, une nouvelle clé est prise pour la clé refusée une fois sur 65 536 (le bouton de test
 lève alors ce refus).
 
 ## Laissé de côté volontairement

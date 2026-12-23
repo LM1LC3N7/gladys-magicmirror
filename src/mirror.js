@@ -37,7 +37,25 @@ const ALLOWED = [
   /^POST \/api\/module\/alert\/showalert$/,
 ];
 
+/**
+ * A "." or ".." segment, encoded any number of times: whatever lies between
+ * Gladys and the mirror (a reverse proxy) could resolve it to another route.
+ * A "/" alone is fine: MagicMirror² names a module of a subfolder so.
+ */
+export function hasDotSegment(text) {
+  let decoded = text;
+  for (;;) {
+    if (decoded.split(/[/\\]/).some((part) => part === '.' || part === '..')) return true;
+    const next = decoded.replace(/%(2e|2f|5c|25)/gi, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+    if (next === decoded) return false;
+    decoded = next;
+  }
+}
+
 export function checkRoute(method, path) {
+  if (hasDotSegment(path)) throw new MirrorError('route', { notSent: true });
   if (!ALLOWED.some((pattern) => pattern.test(`${method} ${path}`))) {
     throw new MirrorError('route', { notSent: true });
   }
@@ -101,33 +119,40 @@ export function interpret({ status, body }, keySent) {
 /**
  * The modules of the answer, rebuilt with the only fields used: the answer
  * also carries the whole configuration of each module (their own keys and
- * passwords included), dropped here.
+ * passwords included), dropped here once `describe` made its marks
+ * (src/identity.js).
  */
-export function readModuleList(json) {
+export function readModuleList(json, describe = () => undefined) {
   if (!Array.isArray(json.data)) throw new MirrorError('bad_answer');
   const list = [];
   for (const m of json.data.slice(0, LIMITS.modules)) {
     if (!isObject(m) || typeof m.name !== 'string' || typeof m.identifier !== 'string') continue;
     const name = cleanText(m.name, 100);
     if (!name || !/^module_\d{1,4}_/.test(m.identifier) || m.identifier.length > 200) continue;
+    if (hasDotSegment(m.identifier)) continue;
     list.push({
       identifier: m.identifier,
       name,
       header: typeof m.header === 'string' ? cleanText(m.header.slice(0, 200), 40, true) : '',
       displayed: typeof m.position === 'string' && m.position !== '',
       hidden: typeof m.hidden === 'boolean' ? m.hidden : undefined,
+      marks: describe(m),
     });
   }
   return list;
 }
 
 export class MirrorClient {
-  /** @param {{ address: object, key: string, request?: Function, monotonic: () => number }} o */
-  constructor({ address, key, request = httpRequest, monotonic }) {
+  /**
+   * @param {{ address: object, key: string, request?: Function, monotonic: () => number,
+   *   describe?: (module: object) => object | undefined }} o
+   */
+  constructor({ address, key, request = httpRequest, monotonic, describe }) {
     this.address = address;
     this.key = key;
     this.request = request;
     this.monotonic = monotonic;
+    this.describe = describe;
   }
 
   async call(route, { timeout, signal, body, ...params }) {
@@ -164,7 +189,7 @@ export class MirrorClient {
   }
 
   async modules(options) {
-    return readModuleList(await this.fromPage('modules', options));
+    return readModuleList(await this.fromPage('modules', options), this.describe);
   }
 
   /** 0-100, or undefined. */

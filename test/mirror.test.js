@@ -112,6 +112,37 @@ test('a hostile module identifier cannot reach another route', async () => {
   for (const line of lines) assert.doesNotMatch(line, /\/\.\.\/|\?|\/restart/, line);
 });
 
+test('a "." or ".." segment is refused, encoded or not; a module in a folder is not', () => {
+  for (const id of [
+    'module_1_/../../restart',
+    'module_1_a/..',
+    'module_1_a/./b',
+    'module_1_a\\..\\b',
+    'module_1_%2e%2e/x',
+    'module_1_a%2F%2e%2E',
+    'module_1_a%252f%252e%252e%252fb',
+  ]) {
+    // `%2F` splits only once decoded: a proxy may do it.
+    const hostile = id.replace(/^module_1_%2e/, 'module_1_a/%2e');
+    const path = `/api/module/${encodeURIComponent(hostile)}/hide`;
+    assert.equal(
+      kindOf(() => checkRoute('GET', path)),
+      'route',
+      path,
+    );
+    assert.deepEqual(readModuleList({ data: [mod(1, 'a', { identifier: hostile })] }), [], id);
+  }
+  for (const id of [
+    'module_12_folder/MyModule',
+    'module_1_a..b',
+    'module_1_v1.2',
+    'module_1_100%',
+  ]) {
+    checkRoute('GET', `/api/module/${encodeURIComponent(id)}/show`);
+    assert.equal(readModuleList({ data: [mod(1, 'a', { identifier: id })] }).length, 1, id);
+  }
+});
+
 test('401 and 403 are a refused key only when a key was sent and said wrong', () => {
   assert.equal(
     kindOf(() => interpret(answer(401, WRONG_KEY), true)),
@@ -161,8 +192,16 @@ test('the module list: only the fields used, oddities dropped', () => {
       header: 'UTC',
       displayed: true,
       hidden: undefined,
+      marks: undefined,
     },
-    { identifier: 'module_3_alert', name: 'alert', header: '', displayed: false, hidden: false },
+    {
+      identifier: 'module_3_alert',
+      name: 'alert',
+      header: '',
+      displayed: false,
+      hidden: false,
+      marks: undefined,
+    },
   ]);
   assert.ok(!JSON.stringify(list).includes(FOREIGN));
   assert.equal(

@@ -6,7 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_CONFIG } from '../src/config.js';
+import { DEFAULT_CONFIG, parseKey } from '../src/config.js';
+import { reasonText } from '../src/i18n.js';
 import {
   ACTIONS,
   INTERVALS,
@@ -86,6 +87,36 @@ test('the documents: never tested on a real mirror, the third-party module, the 
   assert.match(top('docs/fr.md'), /jamais été testée sur un vrai miroir/);
   assert.match(top('docs/en.md'), /third-party module/);
   assert.match(top('docs/fr.md'), /module tiers/);
+});
+
+test('the example key of the documents is one the integration accepts', () => {
+  for (const file of ['docs/en.md', 'docs/fr.md']) {
+    const [, key] = /apiKey: "([^"]*)"/.exec(read(file)) ?? [];
+    assert.ok(key, file);
+    assert.deepEqual(parseKey(key), { value: key }, file);
+  }
+});
+
+test('ipWhitelist: both cases, where to read the address refused, never everybody', () => {
+  const intro = manifest.config_schema.find((f) => f.key === 'intro').description;
+  for (const lang of ['en', 'fr']) {
+    const doc = read(`docs/${lang}.md`).replace(/\s+/g, ' ');
+    assert.match(doc, /docker network inspect gladys-integrations/);
+    assert.match(doc, /pm2 logs/);
+    assert.match(doc, lang === 'en' ? /on another machine/ : /sur une autre machine/);
+    assert.match(doc, lang === 'en' ? /on the same machine/ : /sur la même machine/);
+    assert.match(
+      doc,
+      lang === 'en' ? /between the check and the sending/ : /entre la vérification et l'envoi/,
+    );
+    for (const text of [doc, reasonText('not_allowed')[lang]]) {
+      assert.match(text, /is not allowed/);
+    }
+    for (const text of [doc, reasonText('not_allowed')[lang], intro[lang]]) {
+      assert.match(text, /172\.30\.0\.0\/24/);
+      assert.doesNotMatch(text, /0\.0\.0\.0\/0|::\/0|ipWhitelist: \[\]/);
+    }
+  }
 });
 
 test('every text is in English and French', () => {

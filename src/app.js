@@ -7,13 +7,18 @@
 // read is dropped, never shown as current. One reading at a time, every
 // `interval` (at least every 5 min while the mirror fails).
 //
-// Commands: one at a time, each answered within COMMAND_BUDGET (Gladys waits
-// about 5 s). The page is checked before anything leaves, what is shown
-// afterwards is what the mirror gives when read again, and a command without a
-// clear answer is reported so and never sent again by the integration.
+// Commands: each answered within COMMAND_BUDGET (Gladys waits about 5 s). The
+// page is checked before anything leaves, what is shown afterwards is what the
+// mirror gives when read again, and a command without a clear answer is
+// reported so and never sent again by the integration. The commands of a
+// scene share the check and the readings, and are sent together. The screen
+// and the messages go their own way, one at a time each.
 //
 // `epoch` moves at the start and at the end of each command: a value whose
 // reading overlaps a command is dropped (it may be older than the command).
+//
+// Which module a switch stands for is decided in src/identity.js, on the very
+// list the command relies on: in doubt, nothing is sent.
 //
 // The key: a 401 on the modules is a refused key. Nothing is then asked to the
 // mirror until another key or address is typed, or the test button (which
@@ -44,17 +49,20 @@ import {
   MESSAGE_SEND,
   MESSAGE_WAIT,
   MODULE_PREFIX,
+  PAGE_COMMANDS,
   READ_TIMEOUT,
   REREAD_GAP,
   SCREEN_RETRY_MAX,
   SCREEN_RETRY_MIN,
   SCREEN_TIMEOUT,
   SECONDARY_TIMEOUT,
+  SLOW_PAGE,
   STORE_RETRY,
 } from './constants.js';
 import { STATE_TEXTS, T, reasonText } from './i18n.js';
+import { Identity } from './identity.js';
 import { MirrorClient, MirrorError } from './mirror.js';
-import { buildDevice, deviceIds, featureKey, shownModules, withKeys } from './model.js';
+import { buildDevice, deviceIds, featureKey, switchable } from './model.js';
 import { matchesMark, readMark, refusalMark, refusalSubject } from './refusal.js';
 import { createFileStore } from './store.js';
 import { cleanMessage, cleanText } from './text.js';
@@ -111,6 +119,10 @@ export class MagicMirrorApp {
     this.last = undefined;
     this.lastFailure = undefined;
     this.modules = [];
+    /** Which module each switch stands for; undefined while /data cannot be read. */
+    this.identity = undefined;
+    /** The last reading of the modules took long (SLOW_PAGE). */
+    this.slow = false;
     /** Feature key -> number: only what was read and still holds. */
     this.values = new Map();
     this.reading = undefined;
@@ -120,8 +132,19 @@ export class MagicMirrorApp {
     this.screenFailures = 0;
     this.screenRetryAt = undefined;
 
-    this.queue = [];
-    this.busy = false;
+    /** The screen and the messages: one at a time each. */
+    this.lanes = {
+      screen: { queue: [], busy: false },
+      message: { queue: [], busy: false },
+    };
+    /** Feature key -> command of the page waiting for a check. */
+    this.waiting = new Map();
+    /** Feature keys whose command was sent and is not answered yet. */
+    this.inFlight = new Set();
+    /** The check of the page under way. */
+    this.check = undefined;
+    this.pageCommands = 0;
+    this.publishing = false;
 
     this.lastStatus = undefined;
     this.lastTransport = undefined;
@@ -158,17 +181,20 @@ export class MagicMirrorApp {
       }, STORE_RETRY);
       return;
     }
+    this.identity = new Identity(loaded.data.modules);
     if (!this.configRead) {
       this.refusalMark = readMark(loaded.data.refused);
     } else {
-      // Readable at last: what happened meanwhile is more recent than the file.
+      // Readable at last: the refusal known here is more recent than the file.
       this.saveState();
+      this.followUp([0]);
     }
   }
 
   saveState() {
     if (!this.storeOk) return;
-    this.store.save({ refused: this.refusalMark ?? null }).catch((err) => {
+    const data = { refused: this.refusalMark ?? null, modules: this.identity.data() };
+    this.store.save(data).catch((err) => {
       this.logger.warn(`State file not written (${String(err?.code ?? 'error').slice(0, 20)})`);
     });
   }
@@ -236,6 +262,7 @@ export class MagicMirrorApp {
     this.client = undefined;
     this.last = undefined;
     this.modules = [];
+    this.slow = false;
     this.values.clear();
     this.followUps = [];
     this.nextRead = undefined;
@@ -243,7 +270,7 @@ export class MagicMirrorApp {
     this.screenRetryAt = undefined;
     this.clearTimer('readTimer');
     // A command waiting for its turn was meant for the previous mirror.
-    this.dropQueue('config_changed');
+    this.dropWaiting('config_changed');
     if (blockerOf(config)) return;
     const subject = refusalSubject(config.address.url, config.key.value);
     if (first) {
@@ -258,6 +285,7 @@ export class MagicMirrorApp {
       address: config.address,
       key: config.key.value,
       monotonic: this.monotonic,
+      describe: (module) => this.identity?.describe(module),
       ...(this.request ? { request: this.request } : {}),
     });
     if (this.refused) this.last = { ok: false, kind: 'key_refused' };
@@ -280,13 +308,20 @@ export class MagicMirrorApp {
       this.clearTimer(name);
     }
     for (const wait of [...this.waits]) wait.end();
-    this.dropQueue('aborted');
+    this.dropWaiting('aborted');
   }
 
-  dropQueue(reason) {
-    for (const job of this.queue.splice(0)) {
-      this.timers.clearTimeout(job.timer);
-      job.reject(notSent(reason));
+  /** Every command not sent yet. A check under way is no longer the one awaited. */
+  dropWaiting(reason) {
+    this.check = undefined;
+    const waiting = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const command of waiting) command.reject(notSent(reason));
+    for (const { queue } of Object.values(this.lanes)) {
+      for (const job of queue.splice(0)) {
+        this.timers.clearTimeout(job.timer);
+        job.reject(notSent(reason));
+      }
     }
   }
 
@@ -331,9 +366,11 @@ export class MagicMirrorApp {
   followUp(delays) {
     if (this.closed || !this.client) return;
     const mono = this.monotonic();
-    this.followUps = [...this.followUps, ...delays.map((ms) => mono + ms)]
+    // The commands of one scene ask for the same readings: one is enough.
+    const added = delays.filter((ms) => !this.followUps.some((at) => Math.abs(at - mono - ms) < 1));
+    this.followUps = [...this.followUps, ...added.map((ms) => mono + ms)]
       .sort((a, b) => a - b)
-      .slice(0, 4);
+      .slice(0, 8);
     this.arm();
   }
 
@@ -374,6 +411,7 @@ export class MagicMirrorApp {
   async readMain(context) {
     const { client, signal } = context;
     const epoch = this.epoch;
+    const started = this.monotonic();
     let modules;
     try {
       modules = await client.modules({ timeout: READ_TIMEOUT, signal });
@@ -385,8 +423,9 @@ export class MagicMirrorApp {
     }
     if (!this.isCurrent(context)) return false;
     this.last = { ok: true };
+    this.slow = this.monotonic() - started > SLOW_PAGE;
     if (this.refused || this.refusalMark) this.forgetRefusal();
-    if (epoch === this.epoch) this.applyModules(modules);
+    if (epoch === this.epoch) this.applyModules(this.identify(modules));
     else this.followUp([FOLLOW_UP_SOON]);
     this.publishLater();
     return true;
@@ -416,10 +455,24 @@ export class MagicMirrorApp {
     }
   }
 
+  /** The modules with their keys: none while /data cannot be read. */
+  identify(modules, scan = false) {
+    // Without marks: read before /data was, read again soon.
+    if (!this.identity || modules.some((m) => !m.marks)) {
+      return modules.map((m) => ({ ...m, key: undefined }));
+    }
+    const usedKeys = (this.created()?.features ?? [])
+      .map((f) => featureKey(this.gladys, f?.external_id))
+      .filter(Boolean);
+    const { modules: known, changed } = this.identity.assign(modules, { scan, usedKeys });
+    if (changed) this.saveState();
+    return known;
+  }
+
   applyModules(modules) {
-    this.modules = withKeys(modules);
+    this.modules = modules;
     const seen = new Set();
-    for (const m of shownModules(this.modules)) {
+    for (const m of switchable(this.modules)) {
       if (m.hidden === undefined) continue;
       seen.add(m.key);
       this.values.set(m.key, m.hidden ? 0 : 1);
@@ -464,14 +517,10 @@ export class MagicMirrorApp {
       this.followUp([FOLLOW_UP_SOON]);
       return 'overlap';
     }
-    this.setValueRead(key, value);
-    this.publishLater();
-    return value === undefined ? 'unknown' : 'ok';
-  }
-
-  setValueRead(key, value) {
     if (value === undefined) this.values.delete(key);
     else this.values.set(key, Number(value));
+    this.publishLater();
+    return value === undefined ? 'unknown' : 'ok';
   }
 
   screenRead(ok) {
@@ -487,36 +536,37 @@ export class MagicMirrorApp {
 
   // --- Commands ----------------------------------------------------------------
 
-  /** `work({ left })` alone, in turn; not started within `wait`: nothing sent. */
-  enqueue(work, wait) {
+  /** `work()` alone in its lane, in turn; not started within `wait`: nothing sent. */
+  enqueue(lane, work, wait) {
     if (this.closed) return Promise.reject(notSent('aborted'));
-    if (this.queue.length >= COMMAND_QUEUE) return Promise.reject(notSent('busy'));
+    const { queue } = lane;
+    if (queue.length >= COMMAND_QUEUE) return Promise.reject(notSent('busy'));
     return new Promise((resolve, reject) => {
       const job = { work, resolve, reject };
       job.timer = this.timers.setTimeout(() => {
-        const index = this.queue.indexOf(job);
+        const index = queue.indexOf(job);
         if (index === -1) return;
-        this.queue.splice(index, 1);
+        queue.splice(index, 1);
         reject(notSent('busy'));
       }, wait);
-      this.queue.push(job);
-      this.pump();
+      queue.push(job);
+      this.pump(lane);
     });
   }
 
-  pump() {
-    if (this.busy || this.closed || this.queue.length === 0) return;
-    const job = this.queue.shift();
+  pump(lane) {
+    if (lane.busy || this.closed || lane.queue.length === 0) return;
+    const job = lane.queue.shift();
     this.timers.clearTimeout(job.timer);
-    this.busy = true;
+    lane.busy = true;
     this.epoch += 1;
     job
       .work()
       .then(job.resolve, job.reject)
       .finally(() => {
-        this.busy = false;
+        lane.busy = false;
         this.epoch += 1;
-        this.pump();
+        this.pump(lane);
       });
   }
 
@@ -542,7 +592,7 @@ export class MagicMirrorApp {
       throw notSent(kindOf(err), err?.status);
     }
     if (!this.isCurrent(context)) throw notSent('config_changed');
-    return withKeys(modules);
+    return this.identify(modules);
   }
 
   async setValue(externalId, value) {
@@ -550,7 +600,12 @@ export class MagicMirrorApp {
     const key = featureKey(this.gladys, externalId);
     try {
       const target = this.target(key, value);
-      await this.enqueue(() => this.runCommand(key, target, received), COMMAND_WAIT);
+      if (key === FEATURES.SCREEN) {
+        const work = () => this.runScreen(target, received);
+        await this.enqueue(this.lanes.screen, work, COMMAND_WAIT);
+      } else {
+        await this.askPage(key, target, received);
+      }
     } catch (err) {
       const failure = err instanceof CommandFailure ? err : new CommandFailure('unconfirmed');
       this.commandFailed(key, failure);
@@ -570,81 +625,182 @@ export class MagicMirrorApp {
     return value;
   }
 
-  async runCommand(key, target, received) {
+  /** The mirror itself answers for the screen, not its page: nothing to check. */
+  async runScreen(target, received) {
     const blocked = this.blocked();
     if (blocked) throw blocked;
     const context = { client: this.client, signal: this.abort.signal };
-    const left = () => received + COMMAND_BUDGET - this.monotonic();
-    const command = this.commandFor(key, target, context);
-    if (command.page) {
-      const modules = await this.checkPage(context, Math.min(COMMAND_PRECHECK, left()));
-      if (command.prepare?.(modules)) {
+    const { client, signal } = context;
+    const command = {
+      key: FEATURES.SCREEN,
+      target,
+      left: () => received + COMMAND_BUDGET - this.monotonic(),
+    };
+    await this.send(command, (options) => client.setScreen(target === 1, options), signal);
+    await this.verify(command, (timeout) => client.screen({ timeout, signal }), context);
+  }
+
+  /**
+   * A command of the page. The ones of a scene come together: they share one
+   * check of the page and the readings that follow, each keeps its own result.
+   * Of two commands of one feature not sent yet, only the last one is.
+   */
+  askPage(key, target, received) {
+    const blocked = this.blocked();
+    if (blocked) return Promise.reject(blocked);
+    if (key.startsWith(MODULE_PREFIX) && !this.identity) {
+      return Promise.reject(notSent('state_unread'));
+    }
+    if (this.pageCommands >= PAGE_COMMANDS) return Promise.reject(notSent('busy'));
+    const before = this.waiting.get(key);
+    if (before?.target === target) return before.answer;
+    before?.reject(notSent('superseded'));
+    this.pageCommands += 1;
+    const command = { key, target, left: () => received + COMMAND_BUDGET - this.monotonic() };
+    command.answer = new Promise((resolve, reject) => {
+      Object.assign(command, { resolve, reject });
+    }).finally(() => {
+      this.pageCommands -= 1;
+    });
+    this.waiting.set(key, command);
+    this.pumpPage();
+    return command.answer;
+  }
+
+  /** The waiting commands whose feature has no command in flight. */
+  checkable(inFlight = this.inFlight) {
+    return [...this.waiting.values()].filter((c) => !inFlight.has(c.key));
+  }
+
+  pumpPage() {
+    if (this.check || this.closed) return;
+    for (const command of this.checkable()) {
+      if (command.left() >= COMMAND_PRECHECK) continue;
+      // It waited too long for the previous command of the same feature.
+      this.waiting.delete(command.key);
+      command.reject(notSent('busy'));
+    }
+    if (this.checkable().length === 0) return;
+    const blocked = this.blocked();
+    if (blocked) {
+      this.dropWaiting(blocked.kind);
+      return;
+    }
+    const check = {};
+    this.check = check;
+    this.runPage(check).catch((err) =>
+      this.logger.error(`Commands failed (${err?.name ?? 'error'})`),
+    );
+  }
+
+  async runPage(check) {
+    const context = { client: this.client, signal: this.abort.signal };
+    // What this check reads may be older than the effect of a command in flight.
+    const inFlight = new Set(this.inFlight);
+    this.epoch += 1;
+    let modules;
+    let failure;
+    try {
+      modules = await this.checkPage(context, COMMAND_PRECHECK);
+    } catch (err) {
+      failure = err;
+    }
+    // Another mirror, or stopped: these commands were answered.
+    if (this.check !== check) return;
+    this.check = undefined;
+    const batch = { context, sends: [], reread: undefined };
+    // The commands that came during the check are served by it too.
+    for (const command of this.checkable(inFlight)) {
+      this.waiting.delete(command.key);
+      this.inFlight.add(command.key);
+      const done = failure ? Promise.reject(failure) : this.runCommand(command, modules, batch);
+      done.then(command.resolve, command.reject).finally(() => {
+        this.inFlight.delete(command.key);
+        this.epoch += 1;
+        this.pumpPage();
+      });
+    }
+    this.pumpPage();
+  }
+
+  async runCommand(command, modules, batch) {
+    const { key, target } = command;
+    const { context } = batch;
+    const { client, signal } = context;
+    const on = target === 1;
+    let send;
+    let read;
+    if (key === FEATURES.BRIGHTNESS) {
+      send = (options) => client.setBrightness(target, options);
+      read = (timeout) => client.brightness({ timeout, signal });
+    } else if (key === FEATURES.PRESENCE) {
+      send = (options) => client.setPresence(on, options);
+      read = (timeout) => client.presence({ timeout, signal });
+    } else {
+      const find = (list) => switchable(list).find((m) => m.key === key);
+      const module = find(modules);
+      if (!module) throw notSent(this.identity.missing(key, modules));
+      if (module.hidden === !on) {
         // Already so: nothing to send, the value read is published again.
         this.confirm(key, target);
         return;
       }
+      send = (options) => client.setVisible(module.identifier, on, options);
+      read = async (timeout) => {
+        const hidden = find(await this.rereadModules(batch, timeout))?.hidden;
+        return hidden === undefined ? undefined : !hidden;
+      };
     }
-    const budget = left();
-    if (budget < COMMAND_MIN_SEND) throw notSent('timeout');
-    try {
-      await command.send({ timeout: budget, signal: context.signal });
-    } catch (err) {
-      throw sendFailure(err);
-    }
-    await this.verify(command, key, target, context, left);
+    const sent = this.send(command, send, signal);
+    batch.sends.push(sent.catch(() => {}));
+    await sent;
+    await this.verify(command, read, context);
   }
 
-  commandFor(key, target, context) {
-    const { client, signal } = context;
-    const on = target === 1;
-    const within = (timeout) => ({ timeout, signal });
-    if (key === FEATURES.SCREEN) {
-      return {
-        page: false,
-        send: (options) => client.setScreen(on, options),
-        read: (timeout) => client.screen(within(timeout)),
-      };
+  async send(command, send, signal) {
+    const timeout = command.left();
+    if (timeout < COMMAND_MIN_SEND) throw notSent('timeout');
+    try {
+      await send({ timeout, signal });
+    } catch (err) {
+      if (signal.aborted && !this.closed) {
+        throw new CommandFailure(err.notSent ? 'not_sent' : 'unconfirmed', 'config_changed');
+      }
+      throw sendFailure(err);
     }
-    if (key === FEATURES.BRIGHTNESS) {
-      return {
-        page: true,
-        send: (options) => client.setBrightness(target, options),
-        read: (timeout) => client.brightness(within(timeout)),
-      };
+  }
+
+  /**
+   * The modules read once for every command of the batch that waits for them,
+   * after the last command was sent (a slow one is not awaited for long).
+   */
+  rereadModules(batch, timeout) {
+    const until = this.monotonic() + timeout;
+    if (batch.reread) {
+      batch.reread.until = Math.min(batch.reread.until, until);
+      return batch.reread.modules;
     }
-    if (key === FEATURES.PRESENCE) {
-      return {
-        page: true,
-        send: (options) => client.setPresence(on, options),
-        read: (timeout) => client.presence(within(timeout)),
-      };
-    }
-    const find = (modules) => shownModules(modules).find((m) => m.key === key);
-    let module;
-    return {
-      page: true,
-      prepare: (modules) => {
-        module = find(modules);
-        if (!module) throw notSent('module_gone');
-        return module.hidden === !on;
-      },
-      send: (options) => client.setVisible(module.identifier, on, options),
-      read: async (timeout) => {
-        const hidden = find(withKeys(await client.modules(within(timeout))))?.hidden;
-        return hidden === undefined ? undefined : !hidden;
-      },
-    };
+    const reread = { until };
+    batch.reread = reread;
+    reread.modules = (async () => {
+      await Promise.race([Promise.all(batch.sends), this.pause(REREAD_GAP)]);
+      batch.reread = undefined;
+      const { client, signal } = batch.context;
+      const left = Math.max(1, reread.until - this.monotonic());
+      return this.identify(await client.modules({ timeout: left, signal }));
+    })();
+    return reread.modules;
   }
 
   /** Reads until the value is the one asked, within the time left. */
-  async verify(command, key, target, context, left) {
+  async verify({ key, target, left }, ask, context) {
     let read;
     let failure = 'timeout';
     for (;;) {
       const timeout = left();
       if (timeout < REREAD_GAP) break;
       try {
-        read = await command.read(timeout);
+        read = await ask(timeout);
         failure = undefined;
       } catch (err) {
         read = undefined;
@@ -665,6 +821,8 @@ export class MagicMirrorApp {
   }
 
   confirm(key, value) {
+    // A reading that began before is older than this value.
+    this.epoch += 1;
     this.values.set(key, value);
     if (key === FEATURES.SCREEN) this.screenRead(true);
     // The mirror is back: the rest is read again now, not at the next reading.
@@ -704,7 +862,7 @@ export class MagicMirrorApp {
       Number.isFinite(wanted) && wanted > 0
         ? Math.min(Math.max(wanted, MESSAGE_LIMITS.minSeconds), MESSAGE_LIMITS.maxSeconds)
         : MESSAGE_LIMITS.defaultSeconds;
-    await this.enqueue(async () => {
+    const work = async () => {
       const blocked = this.blocked();
       if (blocked) throw blocked;
       const context = { client: this.client, signal: this.abort.signal };
@@ -718,14 +876,19 @@ export class MagicMirrorApp {
       } catch (err) {
         throw sendFailure(err);
       }
-    }, MESSAGE_WAIT);
+    };
+    await this.enqueue(this.lanes.message, work, MESSAGE_WAIT);
   }
 
   // --- Publishing --------------------------------------------------------------
 
   async scan() {
     const blocked = this.blocked();
-    if (!blocked) await this.read().main;
+    if (!blocked && (await this.read().main) && this.modules.length > 0) {
+      // The user asked: the modules in doubt get their new switches.
+      this.modules = this.identify(this.modules, true);
+      this.followUp([FOLLOW_UP_SOON]);
+    }
     this.lastDiscovery = undefined;
     await this.publishAll();
   }
@@ -750,7 +913,13 @@ export class MagicMirrorApp {
     if (blocker) return [false, T.failure(blocker)];
     if (!this.last) return [false, T.waiting];
     if (!this.last.ok) return [false, T.failure(this.last.kind, this.last.status)];
-    return [true, T.ready(shownModules(this.modules).length, this.screenFailures > 0)];
+    const shown = this.modules.filter((m) => m.displayed);
+    const notes = {
+      screenFails: this.screenFailures > 0,
+      slow: this.slow,
+      doubt: Boolean(this.identity) && shown.some((m) => !m.key),
+    };
+    return [true, T.ready(shown.length, notes)];
   }
 
   stateKind() {
@@ -769,10 +938,16 @@ export class MagicMirrorApp {
     return { transport: DEVICE_TRANSPORTS.LOCAL, degraded: true, message };
   }
 
+  /** Once for everything known in the same turn (the commands of a scene). */
   publishLater() {
-    this.publishAll().catch((err) =>
-      this.logger.error(`Publication failed (${err?.name ?? 'error'})`),
-    );
+    if (this.publishing) return;
+    this.publishing = true;
+    Promise.resolve()
+      .then(() => {
+        this.publishing = false;
+        return this.publishAll();
+      })
+      .catch((err) => this.logger.error(`Publication failed (${err?.name ?? 'error'})`));
   }
 
   async publishAll() {

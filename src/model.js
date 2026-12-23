@@ -2,8 +2,7 @@
 // The mirror -> one Gladys device and its features (pure).
 //
 // One switch per module with a position on the mirror (the others show
-// nothing). Its external id comes from the NAME of the module and its rank
-// among the modules of the same name, never from its place in the
+// nothing). Its key comes from src/identity.js, never from its place in the
 // configuration (`module_3_clock`), which moves when a module is added.
 //
 // `switch/dimmer` has no unit in the core: the brightness carries its "%" in
@@ -14,7 +13,7 @@ import {
   DEVICE_FEATURE_CATEGORIES as C,
   DEVICE_FEATURE_TYPES as T,
 } from '@gladysassistant/integration-sdk';
-import { DEVICE, FEATURES, LIMITS, MODULE_PREFIX } from './constants.js';
+import { DEVICE, FEATURES, LIMITS } from './constants.js';
 import { FEATURE_NAMES } from './i18n.js';
 import { cut } from './text.js';
 
@@ -43,29 +42,8 @@ const SPECS = {
   [FEATURES.PRESENCE]: { ...SWITCH, keep_history: true },
 };
 
-const slugOf = (name) =>
-  name
-    .replace(/[^A-Za-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, LIMITS.name) || 'module';
-
-/**
- * The modules with their feature key: `visible-clock`, `visible-clock.2`...
- * The rank counts every module of the name, shown or not; "." never comes from
- * a name, so two modules never share a key.
- */
-export function withKeys(modules) {
-  const ranks = new Map();
-  return modules.map((m) => {
-    const slug = slugOf(m.name);
-    const rank = (ranks.get(slug) ?? 0) + 1;
-    ranks.set(slug, rank);
-    return { ...m, rank, key: `${MODULE_PREFIX}${slug}${rank > 1 ? `.${rank}` : ''}` };
-  });
-}
-
-export const shownModules = (modules) =>
-  modules.filter((m) => m.displayed).slice(0, LIMITS.moduleFeatures);
+/** The modules with a switch: shown on the mirror, and known without doubt. */
+export const switchable = (modules) => modules.filter((m) => m.displayed && m.key);
 
 export const deviceIds = (gladys) => gladys.externalIds(DEVICE.type, DEVICE.id);
 
@@ -80,8 +58,8 @@ export function featureKey(gladys, externalId) {
 
 function moduleName(m, language) {
   const detail = m.header && m.header !== m.name ? ` (${m.header})` : '';
-  const rank = m.rank > 1 ? ` ${m.rank}` : '';
-  return cut(`${FEATURE_NAMES.module[language]} ${m.name}${rank}${detail}`, 100);
+  const number = m.n > 1 ? ` ${m.n}` : '';
+  return cut(`${FEATURE_NAMES.module[language]} ${m.name}${number}${detail}`, 100);
 }
 
 /**
@@ -96,7 +74,7 @@ export function buildDevice(gladys, modules, { language, created }) {
     external_id: ids.feature(key),
     ...spec,
   }));
-  for (const m of shownModules(modules)) {
+  for (const m of switchable(modules).slice(0, LIMITS.moduleFeatures)) {
     features.push({
       name: moduleName(m, language),
       external_id: ids.feature(m.key),

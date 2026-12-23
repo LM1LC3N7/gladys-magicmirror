@@ -22,7 +22,7 @@ export const FEATURES = Object.freeze({
   BRIGHTNESS: 'brightness',
   PRESENCE: 'presence',
 });
-/** `visible-<module name>`, then `.2`, `.3`... for the next modules of the same name. */
+/** `visible-<module name>`, then `.2`, `.3`... (src/identity.js). */
 export const MODULE_PREFIX = 'visible-';
 export const ACTIONS = Object.freeze({ TEST: 'test_connection' });
 export const SCENE_ACTIONS = Object.freeze({ MESSAGE: 'show_message' });
@@ -53,10 +53,14 @@ export const COMMAND_BUDGET = 3_500;
 export const COMMAND_PRECHECK = 2_000;
 /** No command leaves with less than this left to hear about it. */
 export const COMMAND_MIN_SEND = 1_000;
-/** A command still waiting for its turn after this is dropped, nothing sent. */
+/** The screen and the messages, one at a time each: not started after this, nothing sent. */
 export const COMMAND_WAIT = 2_000;
 export const COMMAND_QUEUE = 10;
+/** The commands of the page not answered yet: a scene on every module fits twice. */
+export const PAGE_COMMANDS = 110;
 export const REREAD_GAP = 300;
+/** A command asks the page three times: past this for each, it runs out of time. */
+export const SLOW_PAGE = Math.floor(COMMAND_BUDGET / 3);
 /** Readings after a command whose effect was not seen. */
 export const FOLLOW_UPS = Object.freeze([5_000, 20_000]);
 export const FOLLOW_UP_SOON = 1_000;
@@ -77,6 +81,8 @@ export const LIMITS = Object.freeze({
   answerBytes: 4 * 1024 * 1024,
   modules: 200,
   moduleFeatures: 50,
+  /** Module names remembered in /data. */
+  moduleNames: 1000,
   name: 60,
   statesPerMinute: 240,
   statesPerRequest: 100,

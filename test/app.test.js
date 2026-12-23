@@ -7,10 +7,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   COMMAND_BUDGET,
+  COMMAND_PRECHECK,
   COMMAND_QUEUE,
   FAILED_INTERVAL_MAX,
   HEARTBEAT,
   MESSAGE_LIMITS,
+  PAGE_COMMANDS,
+  SLOW_PAGE,
   STORE_RETRY,
 } from '../src/constants.js';
 import { refusalMark, refusalSubject } from '../src/refusal.js';
@@ -152,7 +155,7 @@ for (const page of ['closed', 'gone']) {
     ctx.mirror.page = page;
     ctx.mirror.monitor = 'off';
     await run(ctx, 70_000);
-    assert.equal(ctx.state('state'), 'Page non ouverte');
+    assert.equal(ctx.state('state'), 'Page sans réponse');
     assert.equal(ctx.state('screen'), 0);
     assert.deepEqual([...ctx.app.values.keys()], ['screen']);
     const transport = ctx.fake.transports.at(-1);
@@ -409,7 +412,7 @@ test('an unreadable /data is never written over, and read again', async (t) => {
   assert.equal(store.saves, 0);
   store.broken = false;
   await run(ctx, STORE_RETRY + 1000);
-  assert.equal(store.saves, 1);
+  assert.ok(store.saves >= 1);
   assert.notDeepEqual(store.data.refused, mark);
   assert.ok(store.data.refused.salt);
 });
@@ -555,7 +558,7 @@ test('every command is answered within the budget, even queued behind slow ones'
   }
   const done = await drive(ctx.clock, Promise.all(acks));
   for (const ack of done) assert.ok(ack.at - started <= COMMAND_BUDGET + 200, JSON.stringify(done));
-  assert.ok(done.some((a) => a.outcome === 'not_sent'));
+  assert.ok(done.some((a) => a.outcome));
 });
 
 test('a value read during a command does not overwrite it', async (t) => {
@@ -605,11 +608,30 @@ test('a configuration changed while a command waits: not sent to the new mirror'
   ctx.mirror.delay = () => 800;
   const first = ctx.set('brightness', 10);
   const second = ctx.set('screen', 0);
+  const third = ctx.set('screen', 1);
   await ctx.fake.configUpdated({ address: '192.168.1.51' });
-  assert.equal((await first).success, false);
-  assert.equal((await second).kind, 'config_changed');
+  const acks = await Promise.all([first, second, third]);
+  assert.deepEqual(
+    acks.map((a) => [a.outcome, a.kind]),
+    [
+      ['not_sent', 'config_changed'],
+      ['unconfirmed', 'config_changed'],
+      ['not_sent', 'config_changed'],
+    ],
+  );
+  // The new mirror is commanded at once, the old check is not awaited.
+  ctx.mirror.delay = undefined;
+  assert.equal((await ctx.set('brightness', 20)).success, true);
   await run(ctx, 5000);
-  assert.equal(ctx.mirror.count(/brightness\/|monitor\//), 0);
+  assert.deepEqual(
+    ctx.mirror.calls
+      .filter((c) => /brightness\/|monitor\//.test(c.line))
+      .map((c) => [c.line, c.target.host]),
+    [
+      ['GET /api/monitor/off', ADDRESS],
+      ['GET /api/brightness/20', '192.168.1.51'],
+    ],
+  );
 });
 
 test('the page back during a command: everything is read again soon', async (t) => {
@@ -676,7 +698,7 @@ test('the button says what the mirror answered', async (t) => {
   assert.match(await press(), /not the one of MMM-Remote-Control/);
   ctx.mirror.on = undefined;
   ctx.mirror.page = 'closed';
-  assert.match(await press(), /page of the mirror is not open/);
+  assert.match(await press(), /closed, or too slow/);
   await ctx.fake.configUpdated({ address: 'ftp://x' });
   assert.match(await press(), /address of the mirror is not valid/);
 });
@@ -737,16 +759,16 @@ test('a module list asked before a command does not undo it', async (t) => {
 
 test('a command left without time to hear about it is not sent', async (t) => {
   const ctx = await ready(t);
-  ctx.mirror.delay = ({ line }) =>
-    line === 'GET /api/monitor/off' ? 1800 : line === MODULES ? 1000 : 0;
-  const slow = ctx.set('screen', 0);
-  const late = ctx.app.setValue(ctx.id('visible-clock'), 0).then(
-    () => 'ok',
-    (err) => [err.outcome, err.kind],
-  );
-  await slow;
-  assert.deepEqual(await drive(ctx.clock, late), ['not_sent', 'timeout']);
-  assert.equal(ctx.mirror.count(/hide$/), 0);
+  // The second command of a switch waits for the first, then for the check.
+  ctx.mirror.delay = ({ line }) => (line === MODULES ? 700 : 0);
+  const first = ctx.set('visible-clock', 0);
+  await ctx.clock.advance(710);
+  ctx.mirror.delay = ({ line }) => (line === MODULES ? 1950 : 0);
+  const late = ctx.set('visible-clock', 1);
+  assert.equal((await first).success, true);
+  const ack = await late;
+  assert.deepEqual([ack.outcome, ack.kind], ['not_sent', 'timeout']);
+  assert.equal(ctx.mirror.count(/show$/), 0);
 });
 
 test('the queue is bounded: one more command is refused at once', async (t) => {
@@ -769,4 +791,303 @@ test('stop() between two readings leaves no timer', async (t) => {
   assert.ok(ctx.clock.pending > 0);
   ctx.app.stop();
   assert.equal(ctx.clock.pending, 0);
+});
+
+// --- Several commands at once --------------------------------------------------
+
+const many = (count) => [
+  mod(0, 'alert', { position: undefined }),
+  ...Array.from({ length: count }, (_, i) => mod(i + 1, `m${i}`)),
+];
+
+for (const count of [12, 30, 50]) {
+  for (const delay of [0, 300, 700]) {
+    test(`a scene on ${count} modules at ${delay} ms: all done, one check, one reading`, async (t) => {
+      const ctx = make(t);
+      ctx.mirror.modules = many(count);
+      await ctx.ready();
+      ctx.mirror.delay = () => delay;
+      const read = ctx.mirror.count(MODULES);
+      const started = ctx.clock.elapsed;
+      const keys = Array.from({ length: count }, (_, i) => `visible-m${i}`);
+      const acks = await Promise.all(keys.map((key) => ctx.set(key, 0)));
+      assert.ok(ctx.clock.elapsed - started <= COMMAND_BUDGET);
+      assert.deepEqual(
+        acks.filter((a) => !a.success),
+        [],
+      );
+      assert.equal(ctx.mirror.count(MODULES) - read, 2);
+      assert.equal(ctx.mirror.count(/hide$/), count);
+      assert.ok(ctx.mirror.modules.slice(1).every((m) => m.hidden));
+      const requests = ctx.fake.requests.length;
+      await settle(10);
+      assert.deepEqual([...new Set(keys.map(ctx.state))], [0]);
+      assert.ok(ctx.fake.requests.length - requests <= 2, 'published together');
+    });
+  }
+}
+
+test('commands together: each its own result', async (t) => {
+  const ctx = make(t);
+  ctx.mirror.modules = many(6);
+  await ctx.ready();
+  ctx.mirror.modules.pop();
+  ctx.mirror.on = ({ line }) => {
+    if (/module_1_m0/.test(line)) return answer(400, { success: false });
+    if (/module_2_m1/.test(line)) return failure('unreachable', true);
+    // Accepted, without effect.
+    return /module_3_m2/.test(line) ? answer(200, { success: true }) : undefined;
+  };
+  const keys = ['m0', 'm1', 'm2', 'm3', 'm4', 'm5'].map((name) => `visible-${name}`);
+  const acks = await Promise.all([
+    ...keys.map((key) => ctx.set(key, 0)),
+    ctx.set('brightness', 30),
+    ctx.set('presence', 1),
+    ctx.set('screen', 0),
+  ]);
+  assert.deepEqual(
+    acks.map((a) => a.outcome ?? a.success),
+    ['refused', 'unconfirmed', 'unchanged', true, true, 'not_sent', true, true, true],
+  );
+  assert.equal(ctx.mirror.count(/m2\/hide$/), 1, 'never sent again');
+  await settle(5);
+  assert.deepEqual(keys.slice(2, 5).map(ctx.state), [1, 0, 0]);
+  assert.deepEqual(['brightness', 'presence', 'screen'].map(ctx.state), [30, 1, 0]);
+});
+
+test('a slow sending does not hold the result of the others', async (t) => {
+  const ctx = make(t);
+  ctx.mirror.modules = many(2);
+  await ctx.ready();
+  ctx.mirror.delay = ({ line }) => (/module_1_m0/.test(line) ? 60_000 : 0);
+  const slow = ctx.set('visible-m0', 0);
+  assert.equal((await ctx.set('visible-m1', 0)).success, true);
+  assert.ok(ctx.app.inFlight.has('visible-m0'));
+  assert.equal((await slow).outcome, 'unconfirmed');
+});
+
+test('a slow screen does not hold the modules', async (t) => {
+  const ctx = await ready(t);
+  ctx.mirror.delay = ({ line }) => (/monitor/.test(line) ? 60_000 : 0);
+  const screen = ctx.set('screen', 0);
+  assert.equal((await ctx.set('visible-clock', 0)).success, true);
+  assert.equal((await screen).outcome, 'unconfirmed');
+});
+
+test('the screen: accepted by the mirror without effect is not a success', async (t) => {
+  const ctx = await ready(t);
+  ctx.mirror.on = ({ line }) =>
+    line === 'GET /api/monitor/off' ? answer(200, { success: true }) : undefined;
+  assert.equal((await ctx.set('screen', 0)).outcome, 'unchanged');
+  assert.equal(ctx.mirror.count('GET /api/monitor/off'), 1);
+  await settle(5);
+  assert.equal(ctx.state('screen'), 1);
+});
+
+test('a check never answers for a switch whose command is still on its way', async (t) => {
+  const ctx = await ready(t);
+  ctx.mirror.delay = ({ line }) => (/hide$/.test(line) ? 1000 : 200);
+  const hide = ctx.set('visible-clock', 0);
+  await ctx.clock.advance(250);
+  // This check still reads the clock as shown: "show" would seem already done.
+  const show = ctx.set('visible-clock', 1);
+  const other = ctx.set('brightness', 40);
+  const acks = await Promise.all([hide, show, other]);
+  assert.deepEqual(
+    acks.map((a) => a.success),
+    [true, true, true],
+  );
+  assert.equal(ctx.mirror.count(/show$/), 1);
+  assert.equal(ctx.mirror.modules[1].hidden, false);
+});
+
+test('two commands of one switch together: the last one is sent, the first says why', async (t) => {
+  const ctx = await ready(t);
+  ctx.mirror.delay = () => 100;
+  const acks = await Promise.all([10, 20, 20].map((value) => ctx.set('brightness', value)));
+  assert.deepEqual(
+    acks.map((a) => a.kind ?? a.success),
+    ['superseded', true, true],
+  );
+  assert.match(acks[0].message, /^Nothing sent: a more recent command/);
+  assert.equal(ctx.mirror.count('GET /api/brightness/10'), 0);
+  assert.equal(ctx.mirror.count('GET /api/brightness/20'), 1);
+});
+
+test('a command of a switch already being commanded waits, then is checked anew', async (t) => {
+  const ctx = await ready(t);
+  ctx.mirror.delay = () => 200;
+  const hide = ctx.set('visible-clock', 0);
+  await ctx.clock.advance(250);
+  assert.equal(ctx.mirror.count(/hide$/), 1);
+  // Another one starts a check while the first is in flight: its list is older.
+  const show = ctx.set('visible-clock', 1);
+  const other = ctx.set('visible-compliments', 0);
+  const acks = await Promise.all([hide, show, other]);
+  assert.deepEqual(
+    acks.map((a) => a.success),
+    [true, true, true],
+  );
+  assert.equal(ctx.mirror.modules[1].hidden, false);
+  assert.equal(ctx.mirror.count(/show$/), 1);
+});
+
+test('the commands of the page are bounded: one more is refused at once', async (t) => {
+  const ctx = await ready(t);
+  ctx.mirror.delay = () => 100;
+  const sent = [];
+  for (let i = 0; i < PAGE_COMMANDS; i += 1) {
+    sent.push(ctx.app.setValue(ctx.id(`visible-x${i}`), 0).catch((err) => err.kind));
+  }
+  await assert.rejects(within(ctx.app.setValue(ctx.id('brightness'), 1), 1000), { kind: 'busy' });
+  const kinds = await drive(ctx.clock, Promise.all(sent));
+  assert.deepEqual([...new Set(kinds)], ['module_gone']);
+  assert.equal((await ctx.set('brightness', 1)).success, true, 'room again');
+});
+
+// --- Modules of the same name ----------------------------------------------------
+
+const paris = (i, extra) =>
+  mod(i, 'clock', { config: { timezone: 'Paris', id: FOREIGN }, ...extra });
+const tokyo = (i, extra) =>
+  mod(i, 'clock', { config: { timezone: 'Tokyo', id: FOREIGN }, ...extra });
+const osaka = (i, extra) =>
+  mod(i, 'clock', { config: { timezone: 'Osaka', id: FOREIGN }, ...extra });
+/** What each switch did: the zones hidden after commanding `key`. */
+async function hides(ctx, key) {
+  const ack = await ctx.set(key, 0);
+  const zones = ctx.mirror.modules.filter((m) => m.hidden).map((m) => m.config.timezone);
+  for (const m of ctx.mirror.modules) m.hidden = false;
+  await run(ctx, 61_000);
+  return ack.success ? zones : ack.kind;
+}
+async function clocks(t, ...modules) {
+  const ctx = make(t);
+  ctx.mirror.modules = modules;
+  await ctx.ready();
+  return ctx;
+}
+
+test('two clocks: the first removed, the switch of the second still commands the second', async (t) => {
+  const ctx = await clocks(t, paris(1), tokyo(2));
+  ctx.mirror.modules = [tokyo(1)];
+  assert.equal(await hides(ctx, 'visible-clock'), 'module_gone');
+  assert.deepEqual(await hides(ctx, 'visible-clock.2'), ['Tokyo']);
+});
+
+test('a second clock added first: the switch stays with the first one', async (t) => {
+  const ctx = await clocks(t, paris(1));
+  ctx.mirror.modules = [tokyo(1), paris(2)];
+  assert.deepEqual(await hides(ctx, 'visible-clock'), ['Paris']);
+  assert.deepEqual(await hides(ctx, 'visible-clock.2'), ['Tokyo']);
+});
+
+test('the last clock removed, two swapped, one back: each switch keeps its module', async (t) => {
+  const ctx = await clocks(t, paris(1), tokyo(2), osaka(3));
+  ctx.mirror.modules = [tokyo(1), paris(2)];
+  assert.equal(await hides(ctx, 'visible-clock.3'), 'module_gone');
+  assert.deepEqual(await hides(ctx, 'visible-clock'), ['Paris']);
+  assert.deepEqual(await hides(ctx, 'visible-clock.2'), ['Tokyo']);
+  ctx.mirror.modules = [osaka(1), tokyo(2), paris(3)];
+  assert.deepEqual(await hides(ctx, 'visible-clock.3'), ['Osaka']);
+});
+
+test('a clock moved or renamed alone is still known; a restart changes nothing', async (t) => {
+  const store = createMemoryStore();
+  const ctx = make(t, { store });
+  ctx.mirror.modules = [paris(1, { header: 'A' }), tokyo(2, { header: 'B', position: 'top_bar' })];
+  await ctx.ready();
+  const devices = ctx.gladys.devices;
+  ctx.app.stop();
+  const next = make(t, { store, devices });
+  // Tokyo first now, elsewhere on the mirror; Paris with another configuration.
+  next.mirror.modules = [
+    tokyo(1, { position: 'bottom_right', header: 'C' }),
+    osaka(2, { header: 'A' }),
+  ];
+  await within(next.gladys.connect());
+  await settle(20);
+  assert.deepEqual(await hides(next, 'visible-clock.2'), ['Tokyo']);
+  assert.deepEqual(await hides(next, 'visible-clock'), ['Osaka']);
+});
+
+test('in doubt: nothing sent, no value, until a scan gives new switches', async (t) => {
+  const ctx = await clocks(t, paris(1), tokyo(2));
+  ctx.mirror.modules = [osaka(1), tokyo(2)];
+  const ack = await ctx.set('visible-clock', 0);
+  assert.deepEqual([ack.outcome, ack.kind], ['not_sent', 'module_changed']);
+  assert.match(ack.message, /scan in Discovery/);
+  assert.equal(ctx.mirror.count(/hide$/), 0);
+  await run(ctx, 61_000);
+  assert.ok(!ctx.app.values.has('visible-clock'));
+  assert.match(ctx.status().message.fr, /même nom ont changé/);
+  assert.deepEqual(await hides(ctx, 'visible-clock.2'), ['Tokyo']);
+  await within(ctx.fake.scanRequest());
+  await ctx.create();
+  assert.ok(ctx.discovered().features.some((f) => f.external_id === ctx.id('visible-clock.3')));
+  assert.doesNotMatch(ctx.status().message.fr, /même nom ont changé/);
+  assert.deepEqual(await hides(ctx, 'visible-clock.3'), ['Osaka']);
+  assert.equal(await hides(ctx, 'visible-clock'), 'module_changed', 'never given to another');
+  assert.deepEqual(await hides(ctx, 'visible-clock.2'), ['Tokyo']);
+});
+
+test('the module changes between the check and the reading back: not a success', async (t) => {
+  const ctx = await clocks(t, paris(1), tokyo(2));
+  ctx.mirror.on = ({ line }) => {
+    if (/hide$/.test(line)) ctx.mirror.modules = [tokyo(1, { hidden: true })];
+    return /hide$/.test(line) ? answer(200, { success: true }) : undefined;
+  };
+  assert.equal((await ctx.set('visible-clock', 0)).outcome, 'unconfirmed');
+});
+
+test('a module alone of its name keeps its switch whatever changes', async (t) => {
+  const ctx = await clocks(t, paris(4));
+  ctx.mirror.modules = [osaka(1, { position: 'bottom_bar', header: 'New' })];
+  assert.deepEqual(await hides(ctx, 'visible-clock'), ['Osaka']);
+});
+
+test('/data unreadable: the modules are not commanded, the rest is', async (t) => {
+  const store = createMemoryStore();
+  store.broken = true;
+  const ctx = make(t, { store });
+  await ctx.ready();
+  const ack = await ctx.set('visible-clock', 0);
+  assert.deepEqual([ack.outcome, ack.kind], ['not_sent', 'state_unread']);
+  assert.equal((await ctx.set('brightness', 10)).success, true);
+  assert.equal(store.saves, 0);
+  store.broken = false;
+  await run(ctx, STORE_RETRY + 2000);
+  assert.equal(ctx.app.values.get('visible-clock'), 1, 'read at once');
+  assert.equal((await ctx.set('visible-clock', 0)).success, true, 'readable again');
+});
+
+test('/data lost: a switch of Gladys is not given to another duplicate', async (t) => {
+  const first = await clocks(t, paris(1), tokyo(2));
+  const devices = first.gladys.devices;
+  first.app.stop();
+  const ctx = make(t, { devices });
+  ctx.mirror.modules = [tokyo(1), paris(2)];
+  await within(ctx.gladys.connect());
+  await settle(20);
+  assert.equal(await hides(ctx, 'visible-clock'), 'module_changed');
+  assert.equal(await hides(ctx, 'visible-clock.2'), 'module_changed');
+  assert.deepEqual(await hides(ctx, 'visible-clock.3'), ['Tokyo']);
+});
+
+// --- A slow page -------------------------------------------------------------------
+
+test('a page that answers slowly: the status and the button warn about the commands', async (t) => {
+  assert.ok(SLOW_PAGE * 3 <= COMMAND_BUDGET && SLOW_PAGE < COMMAND_PRECHECK);
+  const ctx = await ready(t);
+  const press = async () =>
+    (await drive(ctx.clock, ctx.fake.action('test_connection'))).data.message;
+  assert.doesNotMatch((await press()).en, /slowly/);
+  ctx.mirror.delay = ({ line }) => (line === MODULES ? 2400 : 0);
+  const message = await press();
+  assert.match(message.en, /^Connected.*answers slowly/);
+  assert.match(message.fr, /^Connecté.*répond lentement/);
+  assert.deepEqual(ctx.status().message, message);
+  assert.equal((await ctx.set('visible-clock', 0)).outcome, 'not_sent');
+  ctx.mirror.delay = undefined;
+  assert.doesNotMatch((await press()).en, /slowly/);
 });

@@ -18,13 +18,22 @@ mirror.** MagicMirror² alone cannot be controlled.
    ipWhitelist: ["127.0.0.1", "::ffff:127.0.0.1", "::1", "192.168.1.10"],
    ```
 
-   Replace `192.168.1.10` with the IP address of the machine that runs Gladys.
+   Replace `192.168.1.10` with what the mirror sees of Gladys:
+
+   - **Gladys on another machine than the mirror**: the IP address of that machine on your network.
+   - **Gladys on the same machine as the mirror**: `172.30.0.0/24`, the Docker network of the Gladys integrations.
+     The exact address of the integration in this network may change, hence the range. To check yours:
+     `docker network inspect gladys-integrations`, line `Subnet`.
+
+   When in doubt, click **Test the connection**, then read the log of MagicMirror² (the terminal it runs in, or
+   `pm2 logs`): it writes the address it refused, `IP … is not allowed to access the mirror`. Allow only this address
+   or this range: an empty list would let everybody in.
 
 3. In the `modules` of the same file, declare MMM-Remote-Control, and `alert` if you want messages:
 
    ```js
    { module: "alert" },
-   { module: "MMM-Remote-Control", config: { apiKey: "a key you make up" } },
+   { module: "MMM-Remote-Control", config: { apiKey: "a-made-up-key" } },
    ```
 
    The key is optional but advised: without it, any machine of the whitelist controls the mirror. Use letters
@@ -45,14 +54,14 @@ mirror.** MagicMirror² alone cannot be controlled.
 
 ## The device
 
-- **Mirror state** (text): connected, page not open, access refused, MMM-Remote-Control missing, unreachable or error.
+- **Mirror state** (text): connected, page not answering, access refused, MMM-Remote-Control missing, unreachable
+  or error.
 - **Screen**: turns the screen on and off with the command of MMM-Remote-Control. It depends on the system of the
   mirror (see `customCommand` in its guide). When its state cannot be read, the rest keeps working.
 - **Brightness (%)**: the one of MMM-Remote-Control, a dark layer over the page. The backlight does not change.
 - **User presence**: tells the mirror whether someone is there; the modules that support it react. It has no value
   until something has set it once.
 - **Module …**: shows or hides one module. Only the modules with a position on the mirror are listed, 50 at most.
-  Two modules of the same name are told apart by their order in `config.js`: if you swap them, the switches swap.
 
 After adding modules to the mirror, scan in the Discovery tab and update the device. A module removed from the
 mirror keeps its switch in Gladys, without new values.
@@ -62,22 +71,46 @@ Between two readings, a change made on the mirror itself is not seen. When the m
 is marked unreachable and its old values are not published again as current; Gladys keeps displaying the last
 ones with their date.
 
+### Several modules of the same name
+
+A module alone of its name is known by this name. The mirror gives its modules no lasting identifier: two `clock` are
+told apart only by their title (`header`), their position and their configuration. When they differ, you can change
+their order in `config.js`, add or remove some: each switch stays with its module.
+
+When the integration can no longer tell which is which (for example one module removed and another of the same name
+added at the same time), it refuses the command instead of acting on the wrong one. Then scan in **Discovery**, update
+the device and use the new switch in your scenes. The old one stays in Gladys and commands nothing.
+
+Limits: two modules alike in everything (title, position and configuration) are told apart only by their order, and
+if you swap the content of two modules, each switch follows the content. Give each a different `header`: it is the
+safest, and their name in Gladys shows it.
+
 ## In a scene
 
-- The switches and the brightness are used like those of any device.
+- The switches and the brightness are used like those of any device. A scene can command every module at once: the
+  commands leave together, and each gives its own result.
+- Gladys waits about 5 seconds for an answer. When the page of the mirror takes more than about one second to answer,
+  the commands of the modules, the brightness and the presence may fail; past 2 seconds, they do not leave. The status
+  of the integration and **Test the connection** say so.
 - Action **Show a message on the MagicMirror²**: title (optional, at most 100 characters), message (at most 500
   characters) and duration (1 to 300 seconds, 10 by default). A longer text is cut and ends with "…". It is shown as
   plain text by the `alert` module of MagicMirror². The action succeeds when the mirror accepted the message: it
-  cannot tell whether somebody saw it, and nothing is visible while the screen is off.
+  cannot tell whether somebody saw it, and nothing is visible while the screen is off. If the page of
+  the mirror closes right between the check and the sending, the mirror accepts the message but shows nothing.
 
 ## What the errors mean
 
-- **Nothing sent: …**: the command did not leave (configuration, queue, page not open, module removed…).
+- **Nothing sent: …**: the command did not leave (configuration, queue, page not answering, module removed,
+  replaced by a more recent command…).
 - **Sent, without confirmation: …**: it left, but the answer was lost or came too late. The integration does not
   send it again; it reads the mirror a few seconds later.
 - **The mirror accepted the command, but its state read back did not change**: another module may keep it that way.
-- **The page of the mirror is not open**: MagicMirror² runs but its page (the browser on the mirror) does not answer.
-- **The mirror refuses the address of Gladys**: complete `ipWhitelist`.
+- **The page of the mirror does not answer**: MagicMirror² runs but its page (the browser on the mirror) is closed, or
+  too slow (3 seconds or more).
+- **The mirror refuses the address of Gladys**: add to `ipWhitelist` the address given by the log of MagicMirror²
+  (`IP … is not allowed to access the mirror`), or `172.30.0.0/24` when Gladys is on the same machine, then restart
+  MagicMirror². See "Prepare the mirror".
+- **Several modules of this name changed**: see "Several modules of the same name".
 - **MMM-Remote-Control refused the API key**: the integration stops asking the mirror with this key, also after a
   restart. Type another key or address, or click **Test the connection**, which tries the same key again.
 
@@ -85,10 +118,15 @@ ones with their date.
 
 MMM-Remote-Control answers with the whole configuration of each module, which may hold the keys and passwords of
 those modules. The integration keeps only the name, the title, the position and the visibility of each module,
-in memory, and drops the rest at once. Nothing goes to the internet.
+in memory, and drops the rest once a 16-bit mark of it is computed. Nothing goes to the internet.
 
-The only file written (`/data`) holds two 8-bit marks of a refused key with their random salt, never the key. After
-a restart, a new key is taken for the refused one once in 65 536 (then the test button lifts it).
+The only file written (`/data`) holds:
+
+- the names of the modules, the numbers of their switches and three 16-bit marks per module (title, position,
+  configuration) with a random salt, to tell those of the same name apart; never the title nor the configuration;
+- two 8-bit marks of a refused key with their random salt, never the key.
+
+After a restart, a new key is taken for the refused one once in 65 536 (then the test button lifts it).
 
 ## Left out on purpose
 

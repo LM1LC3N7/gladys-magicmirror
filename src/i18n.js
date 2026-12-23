@@ -13,7 +13,7 @@ export const FEATURE_NAMES = Object.freeze({
 /** The value of the text feature "Mirror state". */
 export const STATE_TEXTS = Object.freeze({
   ok: { en: 'Connected', fr: 'Connecté' },
-  page_closed: { en: 'Page not open', fr: 'Page non ouverte' },
+  page_closed: { en: 'Page not answering', fr: 'Page sans réponse' },
   refused: { en: 'Access refused', fr: 'Accès refusé' },
   no_remote: { en: 'MMM-Remote-Control missing', fr: 'MMM-Remote-Control absent' },
   unreachable: { en: 'Unreachable', fr: 'Injoignable' },
@@ -47,16 +47,16 @@ const REASONS = {
     fr: "MMM-Remote-Control demande une clé d'API : saisissez la valeur « apiKey » de sa configuration",
   },
   not_allowed: {
-    en: 'the mirror refuses the address of Gladys: add it to "ipWhitelist" in its config.js',
-    fr: "le miroir refuse l'adresse de Gladys : ajoutez-la à « ipWhitelist » dans son config.js",
+    en: 'the mirror refuses the address of Gladys: add the one its log gives ("IP ... is not allowed") to "ipWhitelist", or 172.30.0.0/24 when Gladys is on the same machine (see the documentation)',
+    fr: "le miroir refuse l'adresse de Gladys : ajoutez à « ipWhitelist » celle de son journal (« IP ... is not allowed »), ou 172.30.0.0/24 si Gladys est sur la même machine (voir la documentation)",
   },
   no_remote: {
     en: 'the third-party module MMM-Remote-Control does not answer at this address: install it on the mirror',
     fr: 'le module tiers MMM-Remote-Control ne répond pas à cette adresse : installez-le sur le miroir',
   },
   page_closed: {
-    en: 'the page of the mirror is not open (MagicMirror² runs, its screen page does not answer)',
-    fr: "la page du miroir n'est pas ouverte (MagicMirror² tourne, sa page d'affichage ne répond pas)",
+    en: 'the page of the mirror does not answer: it is closed, or too slow (MagicMirror² itself runs)',
+    fr: 'la page du miroir ne répond pas : elle est fermée, ou trop lente (MagicMirror² tourne)',
   },
   redirect: {
     en: 'the address redirects elsewhere (not followed): type the final address',
@@ -96,6 +96,18 @@ const REASONS = {
     en: 'this module is no longer on the mirror',
     fr: "ce module n'est plus sur le miroir",
   },
+  module_changed: {
+    en: 'several modules of this name changed on the mirror and this switch may be another one: scan in Discovery, update the device, use the new switch',
+    fr: "des modules de même nom ont changé sur le miroir, cet interrupteur n'est plus sûr : lancez un scan dans Découverte, mettez l'appareil à jour, utilisez le nouvel interrupteur",
+  },
+  state_unread: {
+    en: 'the saved state of the integration cannot be read, so the modules cannot be told apart',
+    fr: "l'état enregistré de l'intégration est illisible : les modules ne peuvent pas être distingués",
+  },
+  superseded: {
+    en: 'a more recent command replaced this one',
+    fr: 'une commande plus récente a remplacé celle-ci',
+  },
   no_alert: {
     en: 'the module "alert" of MagicMirror² is not in its configuration',
     fr: "le module « alert » de MagicMirror² n'est pas dans sa configuration",
@@ -113,22 +125,38 @@ export const reasonText = (kind, status) => {
 const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const sentence = (text) => `${upper(text)}.`;
 
+const NOTES = {
+  screen: {
+    en: 'The screen state cannot be read (screen command of MMM-Remote-Control).',
+    fr: "L'état de l'écran ne peut pas être lu (commande d'écran de MMM-Remote-Control).",
+  },
+  slow: {
+    en: 'Its page answers slowly: the commands of the modules, the brightness and the presence may fail.',
+    fr: 'Sa page répond lentement : les commandes des modules, de la luminosité et de la présence peuvent échouer.',
+  },
+  doubt: {
+    en: 'Some modules of the same name changed: scan in Discovery, then update the device.',
+    fr: "Des modules de même nom ont changé : lancez un scan dans Découverte, puis mettez l'appareil à jour.",
+  },
+};
+
 export const T = {
   waiting: { en: 'First reading of the mirror...', fr: 'Première lecture du miroir...' },
   failure: (kind, status) => {
     const reason = reasonText(kind, status);
     return both((l) => sentence(reason[l]));
   },
-  ready: (count, screenFails) => ({
-    en: `Connected through MMM-Remote-Control: ${count} module(s) on the mirror.${
-      screenFails ? ' The screen state cannot be read (screen command of MMM-Remote-Control).' : ''
-    }`,
-    fr: `Connecté par MMM-Remote-Control : ${count} module(s) sur le miroir.${
-      screenFails
-        ? " L'état de l'écran ne peut pas être lu (commande d'écran de MMM-Remote-Control)."
-        : ''
-    }`,
-  }),
+  /** `doubt`: modules of the same name that changed (src/identity.js). */
+  ready: (count, { screenFails, slow, doubt }) => {
+    const more = [screenFails && NOTES.screen, slow && NOTES.slow, doubt && NOTES.doubt].filter(
+      Boolean,
+    );
+    const text = {
+      en: `Connected through MMM-Remote-Control: ${count} module(s) on the mirror.`,
+      fr: `Connecté par MMM-Remote-Control : ${count} module(s) sur le miroir.`,
+    };
+    return both((l) => [text, ...more].map((part) => part[l]).join(' '));
+  },
   /** `outcome`: not_sent, unconfirmed, refused (answered with a failure), unchanged. */
   command: (outcome, kind, status) => {
     const reason = reasonText(kind ?? 'http', status);

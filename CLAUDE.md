@@ -33,12 +33,13 @@ Node 22 and 24, and builds the Docker image.
 ```
 index.js                          SDK wiring only (src/handlers.js registers before connect())
 src/handlers.js                   every SDK handler -> MagicMirrorApp (shared with the tests)
-src/app.js                        reading loop, command queue, refused key, status, publications
+src/app.js                        reading loop, commands (grouped), refused key, status, publications
 src/mirror.js                     the routes of MMM-Remote-Control (the whole list) and their answers
 src/http.js                       one HTTP(S) request, bounded, no redirect followed
 src/model.js                      mirror -> Gladys device (pure)
+src/identity.js                   which module a switch stands for (marks, numbers)
 src/refusal.js                    the 8-bit marks of a refused key
-src/store.js                      /data/magicmirror.json (refused-key marks only)
+src/store.js                      /data/magicmirror.json (refused-key marks, module numbers and marks)
 src/budget.js                     states per minute
 src/text.js                       cleaning and cutting of texts
 src/i18n.js                       every text the user reads (en, fr)
@@ -60,7 +61,10 @@ scripts/mutants.mjs               mutation run of the guards
   installs, runs a command or changes the configuration of the mirror.
 - **Secrets.** The API key, and the configuration of the other modules (it
   comes with the module list), never go to a log, a status, an error message
-  nor `/data`. Tests check it.
+  nor `/data`. Tests check it. The only trace of a configuration is a salted
+  16-bit mark (`src/identity.js`).
+- **A switch never changes module.** When `src/identity.js` cannot tell, the
+  command is refused; a number is never given to another module.
 - **A refused key** is only a 401 on the module list; it is never sent again by
   itself. An unreadable answer, a 403 or a secondary route is never a refusal.
 - **Commands** are sent once. What is shown is what was read back.

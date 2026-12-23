@@ -14,7 +14,8 @@ import { createFakeGladys } from '@gladysassistant/integration-sdk/testing';
 import { Budget } from '../src/budget.js';
 import { blockerOf, normalizeConfig, parseAddress, parseKey, sameMirror } from '../src/config.js';
 import { STATE_TEXTS, T, reasonText } from '../src/i18n.js';
-import { buildDevice, featureKey, withKeys } from '../src/model.js';
+import { Identity } from '../src/identity.js';
+import { buildDevice, featureKey } from '../src/model.js';
 import { matchesMark, readMark, refusalMark } from '../src/refusal.js';
 import { createFileStore } from '../src/store.js';
 import { cleanMessage, cleanText, cut } from '../src/text.js';
@@ -75,7 +76,16 @@ test('device: stable keys, features never lost, created ones kept as they are', 
     displayed: true,
     ...extra,
   });
-  const list = withKeys([m('clock', 0), m('MMM Weird/Näme', 1), m('__proto__', 2), m('clock', 3)]);
+  const identity = new Identity();
+  const { modules: list, changed } = identity.assign(
+    [
+      m('clock', 0),
+      m('MMM Weird/Näme', 1),
+      m('__proto__', 2),
+      m('clock', 3, { position: 'top_bar' }),
+    ].map((x) => ({ ...x, marks: identity.describe(x) })),
+  );
+  assert.equal(changed, true);
   assert.deepEqual(
     list.map((x) => x.key),
     ['visible-clock', 'visible-MMM-Weird-N-me', 'visible-__proto__', 'visible-clock.2'],
@@ -131,6 +141,9 @@ test('every text exists in both languages, and transport messages fit', () => {
     'busy',
     'config_changed',
     'module_gone',
+    'module_changed',
+    'state_unread',
+    'superseded',
     'no_alert',
     'empty',
     'bad_value',
@@ -176,6 +189,90 @@ test('marks: a fixed salt, a code that collides on one mark is not a match', () 
   ]) {
     assert.equal(readMark(bad), undefined);
   }
+});
+
+test('identity: what is kept says nothing of the modules, and is read back', () => {
+  const salt = '00'.repeat(16);
+  const identity = new Identity({ salt, names: [] });
+  const m = (header, config, position = 'top_left') => {
+    const module = { name: 'clock', header, config, position };
+    return { ...module, marks: identity.describe(module) };
+  };
+  const list = [m('Kitchen of Ann', { password: 'swordfish' }), m('', {})];
+  assert.deepEqual(
+    identity.assign(list).modules.map((x) => x.key),
+    ['visible-clock', 'visible-clock.2'],
+  );
+  const saved = JSON.parse(JSON.stringify(identity.data()));
+  assert.doesNotMatch(JSON.stringify(saved), /Ann|swordfish|password|top_left/);
+  assert.deepEqual(Object.keys(saved.names[0].list[0]).sort(), [
+    'config',
+    'header',
+    'n',
+    'position',
+  ]);
+  assert.equal(saved.names[0].list[0].config.length, 4, '16 bits');
+  const again = new Identity(saved);
+  assert.deepEqual(again.data(), saved);
+  const { modules, changed } = again.assign([list[1], list[0]]);
+  assert.deepEqual(
+    modules.map((x) => x.key),
+    ['visible-clock.2', 'visible-clock'],
+  );
+  assert.equal(changed, false);
+  for (const bad of [null, 'x', {}, { ...saved, salt: 'z' }, { salt, names: [{ name: 'a/b' }] }]) {
+    assert.deepEqual(new Identity(bad).data().names, []);
+  }
+});
+
+test('identity: twins alike, a config seen elsewhere: never a guess', () => {
+  const identity = new Identity();
+  const m = (header, config, position) => {
+    const module = { name: 'clock', header, config, position };
+    return { ...module, marks: identity.describe(module) };
+  };
+  const keys = (list, options) => identity.assign(list, options).modules.map((x) => x.key);
+  const twin = () => m('', 1, 'left');
+  assert.deepEqual(keys([twin(), twin()]), ['visible-clock', 'visible-clock.2']);
+  assert.deepEqual(keys([twin()]), [undefined], 'which of the two is left?');
+  assert.deepEqual(keys([twin(), twin()]), ['visible-clock', 'visible-clock.2']);
+  assert.deepEqual(keys([twin()], { scan: true }), ['visible-clock.3']);
+  assert.deepEqual(keys([twin(), m('', 2, 'right')]), ['visible-clock.3', 'visible-clock.4']);
+  // The first removed and the second given its configuration, or the first moved?
+  assert.deepEqual(keys([m('', 1, 'right')]), [undefined]);
+});
+
+test('identity: a number is never given twice, even once its module is gone', () => {
+  const identity = new Identity();
+  const m = (config, position) => {
+    const module = { name: 'clock', header: '', config, position };
+    return { ...module, marks: identity.describe(module) };
+  };
+  const keys = (list, options) => identity.assign(list, options).modules.map((x) => x.key);
+  keys([m(1, 'left'), m(2, 'right')]);
+  // A scan with one module in doubt drops the entries that match nothing.
+  assert.deepEqual(keys([m(1, 'left'), m(3, 'top')], { scan: true }), [
+    'visible-clock',
+    'visible-clock.3',
+  ]);
+  assert.deepEqual(keys([m(1, 'left'), m(4, 'bar')], { scan: true }), [
+    'visible-clock',
+    'visible-clock.4',
+  ]);
+  // One left, but its name was shared: another module is not taken for it.
+  const one = new Identity();
+  const n = (config, position) => {
+    const module = { name: 'clock', header: '', config, position };
+    return { ...module, marks: one.describe(module) };
+  };
+  one.assign([n(1, 'left'), n(2, 'right')]);
+  one.assign([n(5, 'top')], { scan: true });
+  assert.deepEqual(
+    one.assign([n(6, 'bar')]).modules.map((x) => x.key),
+    [undefined],
+  );
+  one.assign([n(6, 'bar')], { scan: true });
+  assert.deepEqual(one.data().names[0].next, 5);
 });
 
 test('budget: a sliding minute', () => {
